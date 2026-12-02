@@ -154,6 +154,13 @@ class GeminiCacheAndEndpointTests(unittest.TestCase):
     self.assertEqual(gp.endpoint_of(VertexClient()), "vertex:europe-west4")
     self.assertIsNone(gp.endpoint_of(object()))
 
+  def test_a_missing_reasoning_or_prompt_count_is_unpriced(self) -> None:
+    for field in ("thoughtsTokenCount", "promptTokenCount"):
+      with self.subTest(missing=field):
+        data = _load("gemini-3.1-flash-image-generate.json")
+        del data["usageMetadata"][field]
+        self.assertIsNone(gp.usage_from(gtypes.GenerateContentResponse.model_validate(data)))
+
   def test_an_output_breakdown_short_of_the_total_is_unpriced(self) -> None:
     data = _load("gemini-3-pro-image-edit.json")
     data["usageMetadata"]["candidatesTokensDetails"] = [{"modality": "TEXT", "tokenCount": 4}]
