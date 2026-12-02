@@ -33,6 +33,8 @@ _PER_IMAGE: dict[str, dict[str | None, float]] = {
 # https://cloud.google.com/vertex-ai/generative-ai/pricing (Gemini image models), read
 # 2026-12-01. Input is one rate for text and images; text output covers response and reasoning.
 # Only Flash Image lists a non-global rate; elsewhere a non-global region stays unpriced.
+# The Gemini Developer API (the `direct` route, which has no region) charges the global rates:
+# https://ai.google.dev/gemini-api/docs/pricing, read 2026-12-01.
 _USAGE_USD_PER_M: dict[str, dict[str, dict[str, float]]] = {
   "gemini-3-pro-image": {"global": {"input_text": 2.0, "input_image": 2.0, "input_cached": 0.2,
                                     "output_text": 12.0, "output_image": 120.0}},
@@ -47,7 +49,16 @@ _USAGE_USD_PER_M: dict[str, dict[str, dict[str, float]]] = {
 }
 
 
-def usage_from(resp: Any) -> Usage | None:
+def endpoint_of(client: Any) -> str | None:
+  """"vertex:<location>" or "gemini-api" for a genai client, None when it cannot tell."""
+  api = getattr(client, "_api_client", None)
+  vertex = getattr(api, "vertexai", None)
+  if vertex is None:
+    return None
+  return f"vertex:{getattr(api, 'location', None) or 'global'}" if vertex else "gemini-api"
+
+
+def usage_from(resp: Any, endpoint: str | None = None) -> Usage | None:
   """The token usage a generate_content response reports, or None when it cannot be split."""
   meta = getattr(resp, "usage_metadata", None)
   if meta is None or not meta.candidates_tokens_details:
@@ -57,14 +68,19 @@ def usage_from(resp: Any) -> Usage | None:
     return sum(d.token_count or 0 for d in details or []
                if str(getattr(d.modality, "value", d.modality)).upper() == modality)
 
+  # prompt_token_count includes cached tokens; split the cached ones out of each modality so
+  # none is billed at both the full and the cached rate.
+  prompt = meta.prompt_token_count or 0
   cached = meta.cached_content_token_count or 0
-  prompt_image = by_modality(meta.prompt_tokens_details, "IMAGE")
+  image = by_modality(meta.prompt_tokens_details, "IMAGE") - by_modality(meta.cache_tokens_details, "IMAGE")
+  text = prompt - cached - image
+  if (cached and not meta.cache_tokens_details) or image < 0 or text < 0:
+    return None  # the breakdown does not add up, so no figure would be the bill
   return Usage(
-    input_text=max((meta.prompt_token_count or 0) - cached - prompt_image, 0),
-    input_image=prompt_image,
-    input_cached=cached,
+    input_text=text, input_image=image, input_cached=cached,
     output_text=by_modality(meta.candidates_tokens_details, "TEXT") + (meta.thoughts_token_count or 0),
     output_image=by_modality(meta.candidates_tokens_details, "IMAGE"),
+    endpoint=endpoint,
   )
 
 
@@ -121,7 +137,7 @@ class GeminiImageGen(IImageGen):
     for part in resp.parts:
       if part.inline_data is not None:
         part.as_image().save(out)
-        return out, usage_from(resp)
+        return out, usage_from(resp, endpoint_of(client))
       if part.text:
         print(f"[genimg/google] model said: {part.text}")
     raise RuntimeError("No image returned. Likely a safety filter — rephrase the prompt.")
@@ -150,7 +166,7 @@ class GeminiImageGen(IImageGen):
     if len(paths) < req.n:
       print(f"[genimg/google] batch returned {len(paths)}/{req.n} images "
             f"(multi-image output is model-discretionary; --mode parallel guarantees n)")
-    return paths, usage_from(resp)
+    return paths, usage_from(resp, endpoint_of(client))
 
   def probe(self, model: str, region: str | None = None) -> ProbeResult:
     try:
@@ -239,7 +255,13 @@ class GoogleProvider(Provider):
 
   def price_usage(self, model_id: str, usage: Usage, region: str | None = None) -> float | None:
     rates = _USAGE_USD_PER_M.get(_stable_id(model_id), {})
-    tier = rates.get("global" if (region or "global") == "global" else "non-global")
+    # The endpoint the response came from decides the tier; `region` is only a fallback for
+    # usage built without one (a library caller).
+    if usage.endpoint is not None:
+      regional = usage.endpoint.startswith("vertex:") and usage.endpoint != "vertex:global"
+    else:
+      regional = (region or "global") != "global"
+    tier = rates.get("non-global" if regional else "global")
     return None if tier is None else usd_for_usage(usage, tier)
 
   def make(self, profile: AuthProfile | None = None, **kw: Any) -> IImageGen:

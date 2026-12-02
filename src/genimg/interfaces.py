@@ -4,7 +4,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel, Field
 
@@ -51,13 +51,19 @@ class Usage(BaseModel):
   input_cached: int = 0  # cached prompt tokens, billed at the cached-input rate
   output_text: int = 0   # text and reasoning output
   output_image: int = 0
+  # Where the request went, when that changes the rate: Gemini records "vertex:<location>"
+  # or "gemini-api". None when the provider prices every endpoint alike.
+  endpoint: str | None = None
+
+  TOKEN_KINDS: ClassVar[tuple[str, ...]] = ("input_text", "input_image", "input_cached", "output_text", "output_image")
 
 
 class GenerateResult(BaseModel):
   paths: list[Path]
   model_used: str
   cost_usd: float | None = None
-  # One entry per API response that produced images; None where a response reported no usage.
+  # One entry per API call: None where a call reported no usage or failed, so a partial
+  # generation's cost is never priced as complete.
   usage: list[Usage | None] = Field(default_factory=list)
   errors: list[str] = Field(default_factory=list)  # per-variant failures on a partially-successful n>1 batch
   # Original generation index of each entry in paths. On a partial success the paths
@@ -122,8 +128,10 @@ class IImageGen(ABC):
       raise errors[min(errors)]  # all variants failed — surface the first (keeps provider-friendly mapping)
     ordered_paths = [results[i] for i in sorted(results)]
     error_msgs = [f"#{i + 1}: {type(errors[i]).__name__}: {errors[i]}" for i in sorted(errors)]
+    # A failed call may still have been billed, and its usage is lost with the error: a None
+    # for it leaves the generation's usage-priced cost unknown, so the estimate is recorded.
     return GenerateResult(paths=ordered_paths, model_used=req.model, errors=error_msgs,
-                          indices=sorted(results), usage=[usages[i] for i in sorted(results)])
+                          indices=sorted(results), usage=[usages.get(i) for i in range(req.n)])
 
   @staticmethod
   def req_for_index(req: GenerateRequest, i: int) -> GenerateRequest:

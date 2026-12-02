@@ -187,7 +187,8 @@ def usd_for_usage(usage: Usage, per_million: dict[str, float]) -> float | None:
   """Sum `usage` at USD-per-million-token rates keyed like Usage's fields. None when any
   kind with tokens has no rate, so a partial price never reads as the bill."""
   total = 0.0
-  for kind, tokens in usage.model_dump().items():
+  for kind in Usage.TOKEN_KINDS:
+    tokens = getattr(usage, kind)
     if not tokens:
       continue
     rate = per_million.get(kind)

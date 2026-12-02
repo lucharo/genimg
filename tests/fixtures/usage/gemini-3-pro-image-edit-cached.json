@@ -1,0 +1,54 @@
+{
+  "_note": "Constructed in the generateContent response shape: the edit fixture again, its input image served from a context cache.",
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "text": "Here it is."
+          },
+          {
+            "inlineData": {
+              "mimeType": "image/png",
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM8EaDBwMDAxMDAwMDAAAAPygFEiUmOcwAAAABJRU5ErkJggg=="
+            }
+          }
+        ]
+      },
+      "finishReason": "STOP"
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 580,
+    "candidatesTokenCount": 1124,
+    "totalTokenCount": 1704,
+    "promptTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 20
+      },
+      {
+        "modality": "IMAGE",
+        "tokenCount": 560
+      }
+    ],
+    "candidatesTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 4
+      },
+      {
+        "modality": "IMAGE",
+        "tokenCount": 1120
+      }
+    ],
+    "cachedContentTokenCount": 560,
+    "cacheTokensDetails": [
+      {
+        "modality": "IMAGE",
+        "tokenCount": 560
+      }
+    ]
+  }
+}

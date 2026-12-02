@@ -108,6 +108,44 @@ class GeminiUsageTests(unittest.TestCase):
                            (580 * 2 + 4 * 12 + 1120 * 120) / 1_000_000)
 
 
+class GeminiCacheAndEndpointTests(unittest.TestCase):
+  def test_cached_image_tokens_are_billed_once_at_the_cached_rate(self) -> None:
+    usage = gp.usage_from(gemini_response("gemini-3-pro-image-edit-cached.json"))
+    self.assertEqual(usage, Usage(input_text=20, input_cached=560, output_text=4, output_image=1120))
+    self.assertAlmostEqual(get("google").price_usage("gemini-3-pro-image", usage),
+                           (20 * 2 + 560 * 0.2 + 4 * 12 + 1120 * 120) / 1_000_000)
+
+  def test_a_cache_count_without_its_breakdown_is_unpriced(self) -> None:
+    data = _load("gemini-3-pro-image-edit-cached.json")
+    del data["usageMetadata"]["cacheTokensDetails"]
+    self.assertIsNone(gp.usage_from(gtypes.GenerateContentResponse.model_validate(data)))
+
+  def test_the_endpoint_decides_the_regional_rate_not_the_region_flag(self) -> None:
+    google = get("google")
+    tokens = dict(input_text=14, output_image=1120)
+    global_usd = (14 * 0.5 + 1120 * 60) / 1_000_000
+    # The direct route goes to the Gemini API whatever --region says: global rates.
+    self.assertAlmostEqual(google.price_usage("gemini-3.1-flash-image", Usage(**tokens, endpoint="gemini-api"),
+                                              "us-central1"), global_usd)
+    self.assertAlmostEqual(google.price_usage("gemini-3.1-flash-image", Usage(**tokens, endpoint="vertex:global"),
+                                              "us-central1"), global_usd)
+    self.assertAlmostEqual(google.price_usage("gemini-3.1-flash-image", Usage(**tokens, endpoint="vertex:us-central1")),
+                           (14 * 0.55 + 1120 * 66) / 1_000_000)
+
+  def test_endpoint_is_read_from_the_client(self) -> None:
+    class Api:
+      def __init__(self, vertexai, location=None):
+        self.vertexai, self.location = vertexai, location
+
+    class Client:
+      def __init__(self, api):
+        self._api_client = api
+
+    self.assertEqual(gp.endpoint_of(Client(Api(False))), "gemini-api")
+    self.assertEqual(gp.endpoint_of(Client(Api(True, "europe-west4"))), "vertex:europe-west4")
+    self.assertIsNone(gp.endpoint_of(object()))
+
+
 class RecordedCostTests(unittest.TestCase):
   def _generate(self, provider: str, model: str, client, n: int = 1):
     out = Path(tempfile.mkdtemp()) / "x.png"
@@ -127,6 +165,29 @@ class RecordedCostTests(unittest.TestCase):
     result, out = self._generate("google", "gemini-3.1-flash-image", _GeminiClient(resp))
     self.assertTrue(out.exists())
     self.assertAlmostEqual(result.cost_usd, (14 * 0.5 + 212 * 3 + 1120 * 60) / 1_000_000)
+
+  def test_a_failed_variant_leaves_the_usage_cost_unknown(self) -> None:
+    resp = openai_response("openai-gpt-image-2.5-sunburst-generate.json")
+    calls = []
+
+    class _Flaky(_OpenAIClient):
+      def __init__(self):
+        super().__init__(resp)
+        outer, ok = self, self.images.generate
+
+        class _Images:
+          def generate(self, **kw):
+            calls.append(kw)
+            if len(calls) == 2:
+              raise RuntimeError("lost after billing")
+            return ok(**kw)
+
+        outer.images = _Images()
+
+    result, _ = self._generate("openai", "gpt-image-2.5-sunburst", _Flaky(), n=3)
+    self.assertEqual(len(result.paths), 2)
+    self.assertEqual(result.usage.count(None), 1)
+    self.assertIsNone(result.cost_usd)
 
   def test_missing_usage_leaves_the_cost_unrecorded(self) -> None:
     resp = openai_response("openai-no-usage.json")
