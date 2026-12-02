@@ -71,7 +71,8 @@ def usage_from(resp: Any, endpoint: str | None = None) -> Usage | None:
 
   # prompt_token_count includes cached tokens; split the cached ones out of each modality so
   # none is billed at both the full and the cached rate.
-  if meta.prompt_token_count is None:
+  # genimg sends no tools; a response that still bills tool-use input is not priced here.
+  if meta.prompt_token_count is None or meta.tool_use_prompt_token_count:
     return None
   prompt = meta.prompt_token_count
   cached = meta.cached_content_token_count or 0
@@ -85,8 +86,7 @@ def usage_from(resp: Any, endpoint: str | None = None) -> Usage | None:
     return None  # the breakdown does not add up, so no figure would be the bill
   # Every counted token must be accounted for: a total above prompt, candidates and reasoning
   # means a count is missing (say, the reasoning tokens), and pricing the rest would understate.
-  accounted = prompt + meta.candidates_token_count + (meta.thoughts_token_count or 0) \
-      + (meta.tool_use_prompt_token_count or 0)
+  accounted = prompt + meta.candidates_token_count + (meta.thoughts_token_count or 0)
   if meta.total_token_count is not None and meta.total_token_count != accounted:
     return None  # the breakdown does not add up, so no figure would be the bill
   return Usage(

@@ -161,6 +161,12 @@ class GeminiCacheAndEndpointTests(unittest.TestCase):
         del data["usageMetadata"][field]
         self.assertIsNone(gp.usage_from(gtypes.GenerateContentResponse.model_validate(data)))
 
+  def test_tool_use_input_is_unpriced(self) -> None:
+    data = _load("gemini-3.1-flash-image-generate.json")
+    data["usageMetadata"]["toolUsePromptTokenCount"] = 30
+    data["usageMetadata"]["totalTokenCount"] += 30
+    self.assertIsNone(gp.usage_from(gtypes.GenerateContentResponse.model_validate(data)))
+
   def test_an_output_breakdown_short_of_the_total_is_unpriced(self) -> None:
     data = _load("gemini-3-pro-image-edit.json")
     data["usageMetadata"]["candidatesTokensDetails"] = [{"modality": "TEXT", "tokenCount": 4}]
