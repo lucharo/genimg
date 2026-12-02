@@ -97,6 +97,20 @@ class GridRenderTests(unittest.TestCase):
                              provider="openai", quality="medium", meta=self._meta())
     self.assertAlmostEqual(total, 0.53)
 
+  def test_usage_priced_cost_wins_and_is_not_labelled_an_estimate(self) -> None:
+    with tempfile.TemporaryDirectory() as td:
+      root = Path(td)
+      imgs = [root / "u_1.png", root / "u_2.png"]
+      for p in imgs:
+        _make_png(p)
+      out, total = grid.render(imgs, root / "out.html", provider="openai", quality="medium",
+                               meta=self._meta(cost_usd_billed=0.4123))
+      html = out.read_text()
+    self.assertAlmostEqual(total, 0.4123)
+    self.assertIn(">$0.4123<", html)
+    self.assertNotIn("est. cost", html)
+    self.assertNotIn("$0.53", html)
+
   def test_no_panels_when_meta_absent(self) -> None:
     html = self._render()
     self.assertNotIn('class="info"', html)

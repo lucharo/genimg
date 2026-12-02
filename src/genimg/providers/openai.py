@@ -174,12 +174,14 @@ def usage_from(resp: Any) -> Usage | None:
   if usage is None or details is None:
     return None
   out = getattr(usage, "output_tokens_details", None)
-  return Usage(
-    input_text=details.text_tokens or 0, input_image=details.image_tokens or 0,
-    # Without a breakdown, every output token is an image token (the image models emit no text).
-    output_text=(out.text_tokens or 0) if out else 0,
-    output_image=(out.image_tokens or 0) if out else (usage.output_tokens or 0),
-  )
+  in_text, in_image = details.text_tokens or 0, details.image_tokens or 0
+  # Without a breakdown, every output token is an image token (the image models emit no text).
+  out_text = (out.text_tokens or 0) if out else 0
+  out_image = (out.image_tokens or 0) if out else (usage.output_tokens or 0)
+  # A breakdown that does not add up to its total would price only part of the bill.
+  if in_text + in_image != (usage.input_tokens or 0) or out_text + out_image != (usage.output_tokens or 0):
+    return None
+  return Usage(input_text=in_text, input_image=in_image, output_text=out_text, output_image=out_image)
 
 
 def price_usage(model_id: str, usage: Usage) -> float | None:
