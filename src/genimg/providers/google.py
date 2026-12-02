@@ -51,11 +51,12 @@ _USAGE_USD_PER_M: dict[str, dict[str, dict[str, float]]] = {
 
 def endpoint_of(client: Any) -> str | None:
   """"vertex:<location>" or "gemini-api" for a genai client, None when it cannot tell."""
-  api = getattr(client, "_api_client", None)
-  vertex = getattr(api, "vertexai", None)
-  if vertex is None:
+  # The public property: the private one is None for a Gemini API (direct) client.
+  vertex = getattr(client, "vertexai", None)
+  if not isinstance(vertex, bool):
     return None
-  return f"vertex:{getattr(api, 'location', None) or 'global'}" if vertex else "gemini-api"
+  location = getattr(getattr(client, "_api_client", None), "location", None)
+  return f"vertex:{location or 'global'}" if vertex else "gemini-api"
 
 
 def usage_from(resp: Any, endpoint: str | None = None) -> Usage | None:
@@ -74,12 +75,16 @@ def usage_from(resp: Any, endpoint: str | None = None) -> Usage | None:
   cached = meta.cached_content_token_count or 0
   image = by_modality(meta.prompt_tokens_details, "IMAGE") - by_modality(meta.cache_tokens_details, "IMAGE")
   text = prompt - cached - image
-  if (cached and not meta.cache_tokens_details) or image < 0 or text < 0:
+  out_text = by_modality(meta.candidates_tokens_details, "TEXT")
+  out_image = by_modality(meta.candidates_tokens_details, "IMAGE")
+  # The output breakdown must account for every candidate token (reasoning is counted apart).
+  if (cached and not meta.cache_tokens_details) or image < 0 or text < 0 \
+      or meta.candidates_token_count is None or out_text + out_image != meta.candidates_token_count:
     return None  # the breakdown does not add up, so no figure would be the bill
   return Usage(
     input_text=text, input_image=image, input_cached=cached,
-    output_text=by_modality(meta.candidates_tokens_details, "TEXT") + (meta.thoughts_token_count or 0),
-    output_image=by_modality(meta.candidates_tokens_details, "IMAGE"),
+    output_text=out_text + (meta.thoughts_token_count or 0),
+    output_image=out_image,
     endpoint=endpoint,
   )
 

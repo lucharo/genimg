@@ -133,17 +133,24 @@ class GeminiCacheAndEndpointTests(unittest.TestCase):
                            (14 * 0.55 + 1120 * 66) / 1_000_000)
 
   def test_endpoint_is_read_from_the_client(self) -> None:
+    from google import genai
+    with patch.dict("os.environ", {}, clear=True):
+      direct = genai.Client(api_key="not-a-key")  # builds a client; makes no request
+    self.assertEqual(gp.endpoint_of(direct), "gemini-api")
+
     class Api:
-      def __init__(self, vertexai, location=None):
-        self.vertexai, self.location = vertexai, location
+      vertexai, location = True, "europe-west4"
 
-    class Client:
-      def __init__(self, api):
-        self._api_client = api
+    class VertexClient:
+      _api_client, vertexai = Api(), True
 
-    self.assertEqual(gp.endpoint_of(Client(Api(False))), "gemini-api")
-    self.assertEqual(gp.endpoint_of(Client(Api(True, "europe-west4"))), "vertex:europe-west4")
+    self.assertEqual(gp.endpoint_of(VertexClient()), "vertex:europe-west4")
     self.assertIsNone(gp.endpoint_of(object()))
+
+  def test_an_output_breakdown_short_of_the_total_is_unpriced(self) -> None:
+    data = _load("gemini-3-pro-image-edit.json")
+    data["usageMetadata"]["candidatesTokensDetails"] = [{"modality": "TEXT", "tokenCount": 4}]
+    self.assertIsNone(gp.usage_from(gtypes.GenerateContentResponse.model_validate(data)))
 
 
 class RecordedCostTests(unittest.TestCase):
@@ -167,8 +174,10 @@ class RecordedCostTests(unittest.TestCase):
     self.assertAlmostEqual(result.cost_usd, (14 * 0.5 + 212 * 3 + 1120 * 60) / 1_000_000)
 
   def test_a_failed_variant_leaves_the_usage_cost_unknown(self) -> None:
+    import itertools
+    import threading
     resp = openai_response("openai-gpt-image-2.5-sunburst-generate.json")
-    calls = []
+    counter, lock = itertools.count(1), threading.Lock()
 
     class _Flaky(_OpenAIClient):
       def __init__(self):
@@ -177,8 +186,9 @@ class RecordedCostTests(unittest.TestCase):
 
         class _Images:
           def generate(self, **kw):
-            calls.append(kw)
-            if len(calls) == 2:
+            with lock:
+              seq = next(counter)
+            if seq == 2:
               raise RuntimeError("lost after billing")
             return ok(**kw)
 
