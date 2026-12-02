@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/lucharo/genimg/compare/genimg-v0.2.0...genimg-v0.3.0) (2026-12-02)
+
+
+### Features
+
+* record each generation's cost from the API's reported usage ([#116](https://github.com/lucharo/genimg/issues/116)) ([b0b82fb](https://github.com/lucharo/genimg/commit/b0b82fbb57a9f321305b44129aa7d192cc78745b))
+
 ## [0.2.0](https://github.com/lucharo/genimg/compare/genimg-v0.1.1...genimg-v0.2.0) (2026-11-10)
 
 
