@@ -181,6 +181,8 @@ def usage_from(resp: Any) -> Usage | None:
   # A breakdown that does not add up to its total would price only part of the bill.
   if in_text + in_image != (usage.input_tokens or 0) or out_text + out_image != (usage.output_tokens or 0):
     return None
+  if usage.total_tokens is not None and usage.total_tokens != (usage.input_tokens or 0) + (usage.output_tokens or 0):
+    return None
   return Usage(input_text=in_text, input_image=in_image, output_text=out_text, output_image=out_image)
 
 

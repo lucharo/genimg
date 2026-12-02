@@ -86,7 +86,7 @@ class OpenAIUsageTests(unittest.TestCase):
     self.assertIsNone(oai.price_usage("gpt-image-2", usage))
 
   def test_a_breakdown_short_of_its_total_is_unpriced(self) -> None:
-    for field, value in (("output_tokens", 1500), ("input_tokens", 1400)):
+    for field, value in (("output_tokens", 1500), ("input_tokens", 1400), ("total_tokens", 3000)):
       with self.subTest(field=field):
         data = _load("openai-gpt-image-2.6-sunburst-edit.json")
         data["usage"][field] = value
