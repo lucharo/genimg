@@ -26,4 +26,9 @@ def generate(req: GenerateRequest, *, profile: str | None = None, auth_mode: str
     "model": spec.model_id,
     "region": req.region or spec.region,
   })
-  return provider.make(auth).generate(resolved_req)
+  result = provider.make(auth).generate(resolved_req)
+  if result.cost_usd is None:
+    from . import cost
+    result.cost_usd = cost.billed(provider=spec.provider, model_id=spec.model_id,
+                                  usage=result.usage, region=resolved_req.region)
+  return result

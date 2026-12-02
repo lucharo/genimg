@@ -1,0 +1,18 @@
+{
+  "_note": "Constructed in the Images API response shape: a gpt-image-2 edit, whose image input rate is no longer published.",
+  "created": 1793000000,
+  "data": [
+    {
+      "b64_json": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM8EaDBwMDAxMDAwMDAAAAPygFEiUmOcwAAAABJRU5ErkJggg=="
+    }
+  ],
+  "usage": {
+    "input_tokens": 1347,
+    "input_tokens_details": {
+      "image_tokens": 1323,
+      "text_tokens": 24
+    },
+    "output_tokens": 1756,
+    "total_tokens": 3103
+  }
+}

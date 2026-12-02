@@ -375,7 +375,8 @@ class HistoryViewApp(App[None]):
       from . import provenance
       field("reported generator", provenance.describe(outputs) + " (C2PA, unverified)")
       field("theoretical API equivalent", cost.format_equivalent(entry["api_equivalent_cost"]) + " (rough, output only)")
-    field("cost", f"{cost.format_usd(entry.get('cost_usd_estimated'))} (generation)")
+    value, is_estimate = cost.recorded(entry)
+    field("cost", f"{cost.format_usd(value)} ({'generation, estimate' if is_estimate and value is not None else 'generation'})")
     field("path", item.path)
     if entry.get("input"):
       field("input", entry["input"])

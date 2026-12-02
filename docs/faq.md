@@ -14,7 +14,8 @@ genimg has no built-in default model.
 
 In `~/.genimg/generations/` unless you pass `--output`. `genimg history` lists them and
 `genimg history view` browses them. Each generation also gets a JSON record (prompt, model,
-settings, estimated cost) in `~/.genimg/metadata/`.
+settings, the cost from the API's reported usage, or the estimate when it reported none) in
+`~/.genimg/metadata/`.
 
 ## A model is listed in `genimg models` but fails to generate. Why?
 

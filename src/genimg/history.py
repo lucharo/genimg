@@ -31,7 +31,8 @@ def recent(limit: int = 20) -> list[dict[str, Any]]:
 
 
 def total_spent() -> tuple[float, int]:
-  """Sum known estimates. Returns (usd, priced generation count); excludes unknowns."""
+  """Sum recorded costs (usage-priced where the API reported usage, else the estimate).
+  Returns (usd, priced generation count); excludes unknowns."""
   if not metadata.META_DIR.exists():
     return 0.0, 0
   total = 0.0
@@ -41,7 +42,7 @@ def total_spent() -> tuple[float, int]:
       data = json.loads(f.read_text())
       if cost.billing_label(data) != "api":
         continue
-      value = data.get("cost_usd_estimated")
+      value, _ = cost.recorded(data)
       if value is None:
         continue
       total += float(value)

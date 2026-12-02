@@ -110,7 +110,8 @@ genimg "a paper-cut fox in a birch forest, warm palette" \
 ```
 
 Every run is recorded. `genimg history` lists past generations and `genimg cost` totals the
-estimated spend.
+spend. A dry run's cost is an estimate; after a real run genimg records the cost from the token
+usage the API reports, priced at the provider's published per-token rates.
 
 Next: [get several different takes](guide/diversity.md), or let your
 [coding agent](agents.md) drive genimg.

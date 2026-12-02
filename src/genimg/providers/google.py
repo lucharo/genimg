@@ -14,8 +14,8 @@ from PIL import Image
 from ..auth import google as auth_google
 from ..auth.base import AuthProfile
 from ..auth.google import get_client
-from ..interfaces import GenerateRequest, GenerateResult, IImageGen, ProbeResult
-from .base import ALL_ASPECTS, Capabilities, Provider
+from ..interfaces import GenerateRequest, GenerateResult, IImageGen, ProbeResult, Usage
+from .base import ALL_ASPECTS, Capabilities, Provider, usd_for_usage
 from .listing import error_results, listed_model_ids, results_from_model_ids
 
 _GEMINI_ASPECTS = frozenset({"1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"})
@@ -27,6 +27,45 @@ _PER_IMAGE: dict[str, dict[str | None, float]] = {
   "gemini-3.1-flash-image":      {None: 0.067, "512": 0.045, "1K": 0.067, "2K": 0.101, "4K": 0.151},
   "gemini-3.1-flash-lite-image": {None: 0.034, "1K": 0.034, "2K": 0.05, "4K": 0.076},
 }
+
+
+# Per-token rates for pricing a response's own usage_metadata, USD per million tokens:
+# https://cloud.google.com/vertex-ai/generative-ai/pricing (Gemini image models), read
+# 2026-12-01. Input is one rate for text and images; text output covers response and reasoning.
+# Only Flash Image lists a non-global rate; elsewhere a non-global region stays unpriced.
+_USAGE_USD_PER_M: dict[str, dict[str, dict[str, float]]] = {
+  "gemini-3-pro-image": {"global": {"input_text": 2.0, "input_image": 2.0, "input_cached": 0.2,
+                                    "output_text": 12.0, "output_image": 120.0}},
+  "gemini-3.1-flash-image": {
+    "global": {"input_text": 0.5, "input_image": 0.5, "input_cached": 0.05,
+               "output_text": 3.0, "output_image": 60.0},
+    "non-global": {"input_text": 0.55, "input_image": 0.55, "input_cached": 0.055,
+                   "output_text": 3.3, "output_image": 66.0},
+  },
+  "gemini-3.1-flash-lite-image": {"global": {"input_text": 0.25, "input_image": 0.25, "input_cached": 0.025,
+                                             "output_text": 1.5, "output_image": 30.0}},
+}
+
+
+def usage_from(resp: Any) -> Usage | None:
+  """The token usage a generate_content response reports, or None when it cannot be split."""
+  meta = getattr(resp, "usage_metadata", None)
+  if meta is None or not meta.candidates_tokens_details:
+    return None
+
+  def by_modality(details, modality: str) -> int:
+    return sum(d.token_count or 0 for d in details or []
+               if str(getattr(d.modality, "value", d.modality)).upper() == modality)
+
+  cached = meta.cached_content_token_count or 0
+  prompt_image = by_modality(meta.prompt_tokens_details, "IMAGE")
+  return Usage(
+    input_text=max((meta.prompt_token_count or 0) - cached - prompt_image, 0),
+    input_image=prompt_image,
+    input_cached=cached,
+    output_text=by_modality(meta.candidates_tokens_details, "TEXT") + (meta.thoughts_token_count or 0),
+    output_image=by_modality(meta.candidates_tokens_details, "IMAGE"),
+  )
 
 
 def _stable_id(model_id: str) -> str:
@@ -74,7 +113,7 @@ class GeminiImageGen(IImageGen):
       contents.append(Image.open(req.input))
     return contents
 
-  def _generate_single_image(self, req: GenerateRequest, i: int) -> Path:
+  def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
     client = self._client(req.region)
     resp = self._call_with_retry(client, req.model, self._contents(req.prompt, req), self._config(req))
     out = self.numbered_path(req.output, i, req.n)
@@ -82,12 +121,12 @@ class GeminiImageGen(IImageGen):
     for part in resp.parts:
       if part.inline_data is not None:
         part.as_image().save(out)
-        return out
+        return out, usage_from(resp)
       if part.text:
         print(f"[genimg/google] model said: {part.text}")
     raise RuntimeError("No image returned. Likely a safety filter — rephrase the prompt.")
 
-  def _generate_batch(self, req: GenerateRequest) -> list[Path]:
+  def _generate_batch(self, req: GenerateRequest) -> tuple[list[Path], Usage | None]:
     """--mode batch on Gemini: ONE generate_content call asked to emit all n images.
     Unlike OpenAI n>1 (independent samples of one prompt), the model sees the
     whole batch, so with req.diverse it can deliberately differentiate the takes.
@@ -111,7 +150,7 @@ class GeminiImageGen(IImageGen):
     if len(paths) < req.n:
       print(f"[genimg/google] batch returned {len(paths)}/{req.n} images "
             f"(multi-image output is model-discretionary; --mode parallel guarantees n)")
-    return paths
+    return paths, usage_from(resp)
 
   def probe(self, model: str, region: str | None = None) -> ProbeResult:
     try:
@@ -197,6 +236,11 @@ class GoogleProvider(Provider):
     if not table:
       return None
     return table.get(resolution, table[None])
+
+  def price_usage(self, model_id: str, usage: Usage, region: str | None = None) -> float | None:
+    rates = _USAGE_USD_PER_M.get(_stable_id(model_id), {})
+    tier = rates.get("global" if (region or "global") == "global" else "non-global")
+    return None if tier is None else usd_for_usage(usage, tier)
 
   def make(self, profile: AuthProfile | None = None, **kw: Any) -> IImageGen:
     return GeminiImageGen(profile=profile, **kw)

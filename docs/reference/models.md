@@ -89,4 +89,10 @@ genimg records an API-equivalent price range for Codex runs, for comparison only
 | GPT Image 2.6 | [API pricing](https://developers.openai.com/api/docs/pricing), [image cost calculator](https://developers.openai.com/api/docs/guides/image-generation#calculating-costs) | 5 November 2026 |
 | Codex | [Codex pricing](https://learn.chatgpt.com/docs/pricing) | 25 September 2026 |
 
-Prices are estimates. Your bill depends on tier, batch discounts and the exact pixels returned.
+Before a call (`--dry-run`, the Draw Studio, the line printed before generating) prices are
+estimates: your bill depends on tier, batch discounts and the exact pixels returned. After a
+call, genimg records the cost from the token usage each API response reports (text, image and
+reasoning tokens) at the per-token rates on the same pricing pages (read 1 December 2026), and
+falls back to the estimate, labelled as one, when a response reports no usage or a token kind
+without a published rate (a gpt-image-2 edit's image input, a non-global region for Gemini 3
+Pro Image).

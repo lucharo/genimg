@@ -174,6 +174,7 @@ def save(meta: dict[str, Any], gen_id: str) -> Path:
 
 def build(*, gen_id: str, prompt: str, alias: str, spec, paths: list[Path],
           n: int, cost_usd: float | None, input: Path | None = None, refs: list[Path] | None = None,
+          cost_usd_billed: float | None = None, usage: list | None = None,
           resolution: str | None = None, aspect_ratio: str | None = None,
           quality: str | None = None, thinking_level: str | None = None,
           grid_path: Path | None = None,
@@ -227,7 +228,11 @@ def build(*, gen_id: str, prompt: str, alias: str, spec, paths: list[Path],
     "outputs": [_output_entry(i, p) for i, p in enumerate(paths)],
     "billing": billing,
     "billing_source": "provider_route",
+    # The pre-call estimate, and the cost priced from the API's reported usage (None when the
+    # API reported none or a token kind has no published rate). cost.recorded() picks one.
     "cost_usd_estimated": round(cost_usd, 4) if billing == "api" and cost_usd is not None else None,
+    "cost_usd_billed": round(cost_usd_billed, 6) if billing == "api" and cost_usd_billed is not None else None,
+    "usage": [u.model_dump() if u is not None else None for u in usage] if usage else None,
     "workdir": str(workdir),
   }
   meta["api_equivalent_cost"] = cost.sum_equivalents([out["api_equivalent_cost"] for out in meta["outputs"]])

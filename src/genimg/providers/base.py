@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..auth.base import AuthProfile
-from ..interfaces import IImageGen, ProbeResult
+from ..interfaces import IImageGen, ProbeResult, Usage
 
 if TYPE_CHECKING:
   from ..registry import ModelSpec
@@ -107,6 +107,11 @@ class Provider(ABC):
     """Rough per-image USD, or None when unknown (subscription, unpriced model)."""
     return None
 
+  def price_usage(self, model_id: str, usage: Usage, region: str | None = None) -> float | None:
+    """USD the API bills for one response's reported token usage, or None when a token kind
+    it reported has no published rate here."""
+    return None
+
   def price_table(self, model_id: str) -> dict[str, dict[str, float]]:
     """quality ("" when n/a) → resolution ("" when n/a) → USD at the default aspect, plus a
     "resolution|aspect" key per size the provider prices differently. Used by the Draw Studio."""
@@ -176,3 +181,17 @@ def all_providers() -> list[Provider]:
 
 def names() -> list[str]:
   return [p.name for p in all_providers()]
+
+
+def usd_for_usage(usage: Usage, per_million: dict[str, float]) -> float | None:
+  """Sum `usage` at USD-per-million-token rates keyed like Usage's fields. None when any
+  kind with tokens has no rate, so a partial price never reads as the bill."""
+  total = 0.0
+  for kind, tokens in usage.model_dump().items():
+    if not tokens:
+      continue
+    rate = per_million.get(kind)
+    if rate is None:
+      return None
+    total += tokens * rate / 1_000_000
+  return total

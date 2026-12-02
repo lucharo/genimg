@@ -507,7 +507,7 @@ def _diverse_note(meta: dict[str, Any]) -> str | None:
   return "yes (per-card prompt deltas)" if has_deltas else "yes (model-diversified in one batched request)"
 
 
-def _info_panel(meta: dict[str, Any] | None, cost: float | None) -> str:
+def _info_panel(meta: dict[str, Any] | None, cost: float | None, estimate: bool = True) -> str:
   """Bottom metadata panel: one field per line, single harmonized cost."""
   from . import cost as pricing
   from . import provenance
@@ -536,7 +536,7 @@ def _info_panel(meta: dict[str, Any] | None, cost: float | None) -> str:
     ("time", meta.get("time"), False),
   ])
   if cost is not None:
-    rows.append(("est. cost", f"${cost:.2f}", True))
+    rows.append(("est. cost" if estimate else "cost", f"${cost:.2f}" if estimate else f"${cost:.4f}", True))
   html_rows = "".join(
     f'<div class="row{" cost" if is_cost else ""}">'
     f'<span class="k">{html.escape(k)}</span>'
@@ -582,10 +582,14 @@ def render(images: list[Path], output: Path, *, embed: bool = True,
                                model_id=(meta or {}).get("model_id"), resolution=(meta or {}).get("resolution"),
                                aspect=(meta or {}).get("aspect_ratio")))
 
-  # Single source of truth for cost: prefer the CLI's size/quality-aware estimate.
-  meta_cost = (meta or {}).get("cost_usd_estimated")
+  # Single source of truth for cost: the generation's recorded cost (usage-priced, else the
+  # CLI's size/quality-aware estimate).
+  from . import cost as pricing
+  meta_cost, meta_is_estimate = pricing.recorded(meta or {})
+  cost_is_estimate = True
   if meta_cost is not None:
-    cost: float | None = float(meta_cost)
+    cost: float | None = meta_cost
+    cost_is_estimate = meta_is_estimate
   elif meta is not None and "cost_usd_estimated" in meta:
     cost = None  # Explicitly unpriced; do not substitute another model's estimate.
   elif include_cost and provider is not None:
@@ -595,7 +599,7 @@ def render(images: list[Path], output: Path, *, embed: bool = True,
 
   html_doc = (_HTML
               .replace("__PROMPT_TOP__", _prompt_top(meta))
-              .replace("__INFO_PANEL__", _info_panel(meta, cost))
+              .replace("__INFO_PANEL__", _info_panel(meta, cost, estimate=cost_is_estimate))
               .replace("__TOURNEY_ENTRY__", _tourney_entry(len(images)))
               .replace("__TOURNEY_DIALOG__", _tourney_dialog(len(images)))
               .replace("__GENERATION_ID__", _js((meta or {}).get("id")))
