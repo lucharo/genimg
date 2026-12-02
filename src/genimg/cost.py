@@ -1,11 +1,15 @@
-"""Per-image cost estimation. Price tables live on each provider (`Provider.price`); the
-OpenAI provider counts image-output tokens the way OpenAI's calculator does.
-
-These are coarse estimates — actual billing varies by tier, batch, and exact pixel count.
+"""Image cost. After a generation, `billed` prices the token usage each API response
+reported at the provider's published per-token rates (`Provider.price_usage`): that is the
+cost genimg records. Before a call (dry runs, the Draw Studio, the line printed before the
+request) only `estimate` exists, from per-image price tables (`Provider.price`); the OpenAI
+provider counts image-output tokens the way OpenAI's calculator does. Estimates are coarse:
+they leave out input tokens and assume the requested size and quality.
 """
 from __future__ import annotations
 
 from typing import Any
+
+from .interfaces import Usage
 
 
 def estimate(*, provider: str, model_id: str, n: int = 1,
@@ -18,6 +22,23 @@ def estimate(*, provider: str, model_id: str, n: int = 1,
   except ValueError:
     return None
   return None if per_image is None else n * per_image
+
+
+def billed(*, provider: str, model_id: str, usage: list[Usage | None],
+           region: str | None = None) -> float | None:
+  """USD from the usage the API reported for every response of one generation, or None when
+  any response reported none or reported a token kind without a published rate."""
+  from .providers import get
+  if not usage or any(u is None for u in usage):
+    return None
+  try:
+    p = get(provider)
+  except ValueError:
+    return None
+  if p.billing != "api":
+    return None
+  prices = [p.price_usage(model_id, u, region) for u in usage if u is not None]
+  return None if any(v is None for v in prices) else sum(prices)
 
 
 def format_usd(value: float | None) -> str:
@@ -75,6 +96,21 @@ def format_equivalent(value: dict[str, Any] | None) -> str:
     return "unknown"
   lower, upper = value["usd_min"], value["usd_max"]
   return format_usd(lower) if lower == upper else f"{format_usd(lower)}–{format_usd(upper)}"
+
+
+def recorded(meta: dict[str, Any]) -> tuple[float | None, bool]:
+  """A generation's recorded cost and whether it is an estimate: the usage-priced cost when the
+  API reported usage, else the pre-call estimate (older records have only the estimate)."""
+  if meta.get("cost_usd_billed") is not None:
+    return float(meta["cost_usd_billed"]), False
+  value = meta.get("cost_usd_estimated")
+  return (None if value is None else float(value)), True
+
+
+def format_recorded(meta: dict[str, Any]) -> str:
+  """`$0.0059` for a usage-priced cost, `$0.0059 (estimate)` for a pre-call one."""
+  value, is_estimate = recorded(meta)
+  return format_usd(value) + (" (estimate)" if is_estimate and value is not None else "")
 
 
 def billing_label(meta: dict[str, Any]) -> str:

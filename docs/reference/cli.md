@@ -110,13 +110,14 @@ genimg history view
 | Flag or subcommand | Effect |
 | --- | --- |
 | `--limit`, `-n` | Rows, 1 to 200. Default 20. |
-| `--summary` | Total estimated spend instead of rows. |
+| `--summary` | Total spend instead of rows. |
 | `--json` | JSON output. |
 | `view` | Browses every generation in the terminal with image previews. `yi` copies the image, `yp` its path, `?` lists keys. Without a terminal it exits `1`; use `--json`. |
 
 ## genimg cost { data-toc-label="cost" }
 
-- Prints your total estimated spend. Same as `genimg history --summary`.
+- Prints your total spend: each generation's cost from the API's reported usage, or its pre-call
+  estimate when the API reported none. Same as `genimg history --summary`.
 
 ```text
 genimg cost [--json]

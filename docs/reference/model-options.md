@@ -27,8 +27,9 @@ flag the model can't use, even on `--dry-run`.
 - **With `--mode batch --diverse`, the model varies its own takes.** See
   [Diverse images](../guide/diversity.md).
 - **A batch can come back short.** The model picks the count. genimg keeps what arrives and warns.
-- **`--thinking high` costs more than the estimate.** Google bills thinking tokens, and genimg leaves
-  them out.
+- **`--thinking high` costs more than the estimate.** Google bills thinking tokens, which the
+  pre-call estimate leaves out. The cost genimg records after the run includes them, from the
+  response's reported usage.
 - **Only text before the image is printed.** genimg drops the rest, and all text in batch mode.
 
 ```console

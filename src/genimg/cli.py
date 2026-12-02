@@ -419,6 +419,7 @@ def _run(
   meta = metadata.build(
     gen_id=gen_id, prompt=prompt, alias=alias, spec=spec, paths=result.paths,
     n=n, cost_usd=est_cost, input=input, refs=refs,
+    cost_usd_billed=result.cost_usd, usage=result.usage,
     resolution=resolution, aspect_ratio=aspect_ratio, quality=quality,
     thinking_level=thinking_level, prompt_deltas=output_deltas, mode=mode, diverse=diverse,
     name=name,
@@ -429,20 +430,25 @@ def _run(
   written_grid: Path | None = None
   if grid and len(result.paths) > 1:
     target = planned_grid or metadata.auto_grid_path(gen_id)
-    written_grid, total = grid_module.render(result.paths, target, provider=spec.provider, quality=quality, meta=meta)
+    written_grid, _ = grid_module.render(result.paths, target, provider=spec.provider, quality=quality, meta=meta)
     meta = metadata.build(
       gen_id=gen_id, prompt=prompt, alias=alias, spec=spec, paths=result.paths,
       n=n, cost_usd=est_cost, input=input, refs=refs,
+      cost_usd_billed=result.cost_usd, usage=result.usage,
       resolution=resolution, aspect_ratio=aspect_ratio, quality=quality,
       thinking_level=thinking_level, grid_path=written_grid,
       prompt_deltas=output_deltas, mode=mode, diverse=diverse,
       name=name,
     )
     meta_path = metadata.save(meta, gen_id)
-    console.print(f"  [cyan]grid[/cyan] {written_grid} [dim](est. {cost.format_usd(total)})[/dim]", soft_wrap=True)
+    console.print(f"  [cyan]grid[/cyan] {written_grid} [dim]({cost.format_recorded(meta)})[/dim]", soft_wrap=True)
   elif grid and len(result.paths) == 1:
     console.print("[dim]--grid ignored: needs n>=2[/dim]")
 
+  if provider.billing != "subscription":
+    # After the call, the cost comes from the usage the API reported; the estimate stays only
+    # when a response reported none (or a token kind genimg has no published rate for).
+    cost_label = cost.format_recorded(meta)
   console.print(
     f"  [dim]cost {cost_label}  •  {elapsed:.1f}s  •  meta {meta_path}[/dim]",
     soft_wrap=True,
@@ -756,7 +762,8 @@ def _show_history(limit: int, summary: bool, json_out: bool = False) -> None:
       typer.echo(_json.dumps({"total_usd": round(total, 4), "generations": count}))
       return
     console.print(f"[bold green]${total:.4f}[/bold green] across {count} generation(s)")
-    console.print("[dim]API estimates only; subscription usage and unknown costs are excluded.[/dim]")
+    console.print("[dim]API costs only, priced from the usage each response reported (else the pre-call estimate); "
+                  "subscription usage and unknown costs are excluded.[/dim]")
     if count:
       console.print(f"[dim]avg ${total/count:.4f}/gen  •  reads ~/.genimg/metadata/*.json[/dim]")
     return
@@ -801,7 +808,7 @@ def _show_history(limit: int, summary: bool, json_out: bool = False) -> None:
       _rich_escape(prompt_short),
       image_count,
       "subscription\nAPI equiv. " + cost.format_equivalent(e.get("api_equivalent_cost"))
-      if cost.billing_label(e) == "subscription" else cost.format_usd(e.get("cost_usd_estimated")) + "\nAPI",
+      if cost.billing_label(e) == "subscription" else cost.format_recorded(e) + "\nAPI",
       _rich_escape(out_short),
     )
   _keep_paths_whole_if_they_fit(table)
@@ -826,7 +833,7 @@ def history_view_cmd():
 # root group routes an unknown first word to the hidden generate command — so a bare
 # `genimg cost` would otherwise be treated as a prompt and could trigger a paid generation
 # when a default model is set.
-@_app.command("cost", help="Total estimated spend (shorthand for `history --summary`).")
+@_app.command("cost", help="Total recorded spend (shorthand for `history --summary`).")
 def cost_cmd(
   json_out: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
 ):

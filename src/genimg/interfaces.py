@@ -4,7 +4,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel, Field
 
@@ -44,10 +44,27 @@ class GenerateRequest(BaseModel):
   diverse: bool = False
 
 
+class Usage(BaseModel):
+  """Token counts one API response reported, split by how each is billed."""
+  input_text: int = 0
+  input_image: int = 0
+  input_cached: int = 0  # cached prompt tokens, billed at the cached-input rate
+  output_text: int = 0   # text and reasoning output
+  output_image: int = 0
+  # Where the request went, when that changes the rate: Gemini records "vertex:<location>"
+  # or "gemini-api". None when the provider prices every endpoint alike.
+  endpoint: str | None = None
+
+  TOKEN_KINDS: ClassVar[tuple[str, ...]] = ("input_text", "input_image", "input_cached", "output_text", "output_image")
+
+
 class GenerateResult(BaseModel):
   paths: list[Path]
   model_used: str
   cost_usd: float | None = None
+  # One entry per API call: None where a call reported no usage or failed, so a partial
+  # generation's cost is never priced as complete.
+  usage: list[Usage | None] = Field(default_factory=list)
   errors: list[str] = Field(default_factory=list)  # per-variant failures on a partially-successful n>1 batch
   # Original generation index of each entry in paths. On a partial success the paths
   # list is compacted, so per-index data (e.g. -d prompt deltas) must be selected via
@@ -69,26 +86,34 @@ class IImageGen(ABC):
   max_parallel: int = 5
 
   @abstractmethod
-  def _generate_single_image(self, req: GenerateRequest, i: int) -> Path:
-    """Generate exactly one image. Index `i` is used to derive numbered output paths."""
+  def _generate_single_image(self, req: GenerateRequest, i: int) -> Path | tuple[Path, Usage | None]:
+    """Generate exactly one image. Index `i` is used to derive numbered output paths.
+    Providers whose API reports token usage return it with the path."""
 
-  def _generate_batch(self, req: GenerateRequest) -> list[Path]:
+  def _generate_batch(self, req: GenerateRequest) -> list[Path] | tuple[list[Path], Usage | None]:
     """Generate all n images in ONE API request. Only providers with a server-side
     n>1 call override this; the CLI validates mode support before dispatch."""
     raise RuntimeError(f"provider does not support --mode batch for {req.model!r}")
+
+  @staticmethod
+  def _with_usage(made):
+    """Split a provider's return into (paths-or-path, usage); usage is None when not reported."""
+    return made if isinstance(made, tuple) else (made, None)
 
   @abstractmethod
   def probe(self, model: str, region: str | None = None) -> ProbeResult: ...
 
   def generate(self, req: GenerateRequest) -> GenerateResult:
     if req.mode == "batch" and req.n > 1:
-      return GenerateResult(paths=self._generate_batch(req), model_used=req.model)
+      paths, usage = self._with_usage(self._generate_batch(req))
+      return GenerateResult(paths=paths, model_used=req.model, usage=[usage])
     if req.n == 1:
-      return GenerateResult(paths=[self._generate_single_image(self.req_for_index(req, 0), 0)],
-                            model_used=req.model)
+      path, usage = self._with_usage(self._generate_single_image(self.req_for_index(req, 0), 0))
+      return GenerateResult(paths=[path], model_used=req.model, usage=[usage])
     # Run variants independently: a batch tool should keep the images that succeeded
     # rather than discard everything (and orphan already-written files) on one failure.
     results: dict[int, Path] = {}
+    usages: dict[int, Usage | None] = {}
     errors: dict[int, Exception] = {}
     with ThreadPoolExecutor(max_workers=min(req.n, self.max_parallel)) as ex:
       futures = {ex.submit(self._generate_single_image, self.req_for_index(req, i), i): i
@@ -96,15 +121,17 @@ class IImageGen(ABC):
       for future in as_completed(futures):
         i = futures[future]
         try:
-          results[i] = future.result()
+          results[i], usages[i] = self._with_usage(future.result())
         except Exception as e:  # noqa: BLE001 — re-raised (all-fail) or reported (partial) below
           errors[i] = e
     if not results:
       raise errors[min(errors)]  # all variants failed — surface the first (keeps provider-friendly mapping)
     ordered_paths = [results[i] for i in sorted(results)]
     error_msgs = [f"#{i + 1}: {type(errors[i]).__name__}: {errors[i]}" for i in sorted(errors)]
+    # A failed call may still have been billed, and its usage is lost with the error: a None
+    # for it leaves the generation's usage-priced cost unknown, so the estimate is recorded.
     return GenerateResult(paths=ordered_paths, model_used=req.model, errors=error_msgs,
-                          indices=sorted(results))
+                          indices=sorted(results), usage=[usages.get(i) for i in range(req.n)])
 
   @staticmethod
   def req_for_index(req: GenerateRequest, i: int) -> GenerateRequest:

@@ -2,7 +2,7 @@
 
 ## Cost
 
-- `--dry-run` prints the estimate for a planned call; `genimg cost` totals estimated spend, and `genimg history` shows it per generation.
+- `--dry-run` prints the estimate for a planned call. After a real call genimg records the cost from the token usage the API reported (metadata `cost_usd_billed`, with the counts in `usage`); `genimg history` shows it per generation and marks a pre-call figure `(estimate)`, and `genimg cost` totals both.
 - Estimates count output tokens only. At 1024×1024: `oai:gi2` medium $0.053, high $0.211; `oai:gi2.5` medium $0.013, high $0.053, max $0.211. A wide 2K render can cost less than a 1K square: `oai:gi2` medium at 2048×1152 is $0.042.
 
 ## Billing and provenance

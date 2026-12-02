@@ -18,8 +18,8 @@ from openai import APIStatusError, AuthenticationError, NotFoundError
 from ..auth import openai as auth_openai
 from ..auth.base import AuthProfile
 from ..auth.openai import get_client
-from ..interfaces import GenerateRequest, IImageGen, ProbeResult
-from .base import Capabilities, Provider
+from ..interfaces import GenerateRequest, IImageGen, ProbeResult, Usage
+from .base import Capabilities, Provider, usd_for_usage
 from .listing import error_results, listed_model_ids, results_from_model_ids
 
 # 2D map: (resolution, aspect) → WxH for gpt-image-2, 2.5 and 2.6. Each entry honors the
@@ -97,6 +97,19 @@ _LEGACY_PER_IMAGE = {
     "1536x1024": {"low": 0.006, "medium": 0.015, "high": 0.052},
   },
 }
+# Per-token rates for pricing a response's own `usage`, USD per million tokens, keyed by
+# calculator family. GPT-Image-2.5 and 2.6: https://developers.openai.com/api/docs/pricing
+# (Images, Standard) and the image generation guide's "GPT-Image-2.5 costs", both read
+# 2026-12-01: text input $5, image input $8, image output $30. Neither lists a text output rate.
+# Cached input rates do not apply to direct Images API requests (same guide), so none here.
+# gpt-image-2 is deprecated and its rates left the pricing page; text input $5 and image output
+# $30 are as read 2026-09-24 (above). Its image input rate is not published any more, so an
+# edit's usage stays unpriced and the cost falls back to the pre-call estimate.
+_USAGE_USD_PER_M = {
+  "gpt-image-2.6": {"input_text": 5.0, "input_image": 8.0, "output_image": OUTPUT_USD_PER_M},
+  "gpt-image-2.5": {"input_text": 5.0, "input_image": 8.0, "output_image": OUTPUT_USD_PER_M},
+  "gpt-image-2":   {"input_text": 5.0, "output_image": OUTPUT_USD_PER_M},
+}
 _GPT_IMAGE_25 = re.compile(r"gpt-image-2\.5-(sunburst|flare)(-\d{4}-\d{2}-\d{2})?")
 _GPT_IMAGE_26 = re.compile(r"gpt-image-2\.6-(sunburst|flare)(-\d{4}-\d{2}-\d{2})?")
 _GPT_IMAGE_2 = re.compile(r"gpt-image-2(-\d{4}-\d{2}-\d{2})?")
@@ -152,6 +165,31 @@ def price_at(model_id: str, width: int, height: int, quality: str | None = None)
   # Undocumented sizes: scale the square row by pixel area (rough).
   square = legacy["1024x1024"].get(quality)
   return None if square is None else square * width * height / 1024**2
+
+
+def usage_from(resp: Any) -> Usage | None:
+  """The token usage an Images API response reports, or None when it reports none."""
+  usage = getattr(resp, "usage", None)
+  details = getattr(usage, "input_tokens_details", None)
+  if usage is None or details is None:
+    return None
+  out = getattr(usage, "output_tokens_details", None)
+  in_text, in_image = details.text_tokens or 0, details.image_tokens or 0
+  # Without a breakdown, every output token is an image token (the image models emit no text).
+  out_text = (out.text_tokens or 0) if out else 0
+  out_image = (out.image_tokens or 0) if out else (usage.output_tokens or 0)
+  # A breakdown that does not add up to its total would price only part of the bill.
+  if in_text + in_image != (usage.input_tokens or 0) or out_text + out_image != (usage.output_tokens or 0):
+    return None
+  if usage.total_tokens is not None and usage.total_tokens != (usage.input_tokens or 0) + (usage.output_tokens or 0):
+    return None
+  return Usage(input_text=in_text, input_image=in_image, output_text=out_text, output_image=out_image)
+
+
+def price_usage(model_id: str, usage: Usage) -> float | None:
+  """USD for one response's reported usage at the published per-token rates."""
+  rates = _USAGE_USD_PER_M.get(token_family(model_id) or "")
+  return None if rates is None else usd_for_usage(usage, rates)
 
 
 def api_size(width: int | None, height: int | None) -> bool:
@@ -239,12 +277,12 @@ class OpenAIImageGen(IImageGen):
     except APIStatusError as e:
       raise RuntimeError(f"OpenAI API error {e.status_code}: {str(e)[:200]}") from e
 
-  def _generate_single_image(self, req: GenerateRequest, i: int) -> Path:
+  def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
     resp = self._request(req)
     out = self.numbered_path(req.output, i, req.n)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(base64.b64decode(resp.data[0].b64_json))
-    return out
+    return out, usage_from(resp)
 
   def probe(self, model: str, region: str | None = None) -> ProbeResult:
     try:
@@ -295,6 +333,9 @@ class OpenAIProvider(Provider):
       return None
     width, height = (int(v) for v in size.split("x"))
     return price_at(model_id, width, height, quality)
+
+  def price_usage(self, model_id: str, usage: Usage, region: str | None = None) -> float | None:
+    return price_usage(model_id, usage)
 
   def make(self, profile: AuthProfile | None = None, **kw: Any) -> IImageGen:
     return OpenAIImageGen(profile=profile, **kw)
