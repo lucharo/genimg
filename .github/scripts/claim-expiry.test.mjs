@@ -119,6 +119,17 @@ test("a push renews the lease from when it was pushed, read from the repository'
 	assert.deepEqual(writes(calls), []);
 });
 
+test("pushes to a closed pull request's branch name after it closed do not renew the claim", async () => {
+	const lines = [];
+	await run({ repo: R, token: "t", now: at("2026-12-02T12:00:00Z"), dryRun: true, log: (l) => lines.push(l), fetchImpl: fakeApi({
+		[LIST]: [{ number: 3 }],
+		[`GET /repos/${R}/issues/3/timeline`]: [labeled("2026-12-01T00:00:00Z"), comment("2026-12-01T00:00:01Z", "taken by session c until 2026-12-01T06:00:00Z"), xref(40)],
+		[`GET /repos/${R}/pulls/40`]: { ...pr("fix/x"), closed_at: "2026-12-01T02:00:00Z" },
+		[activity("fix/x")]: [{ activity_type: "push", timestamp: "2026-12-02T01:00:00Z" }, { activity_type: "push", timestamp: "2026-12-01T01:00:00Z" }],
+	}).fetchImpl });
+	assert.deepEqual(lines, ["#3: would free (lease ended 2026-12-02T01:00:00Z)"]);
+});
+
 test("a fork's push records are read from the fork; with none to read, the head commit's date counts unless it is still ahead", async () => {
 	const tl = [labeled("2026-12-01T00:00:00Z"), comment("2026-12-01T00:00:01Z", "taken by session c until 2026-12-01T06:00:00Z"), xref(40)];
 	const now = at("2026-12-02T12:00:00Z");

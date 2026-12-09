@@ -32,6 +32,9 @@ jobs:
           sparse-checkout: .github/scripts/claim-expiry.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Free lapsed claims
         env:
           GITHUB_TOKEN: ${{ github.token }}

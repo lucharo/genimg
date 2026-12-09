@@ -94,7 +94,9 @@ async function pushTimes(call, full, number, now) {
 	if (head) {
 		try {
 			const acts = await pages(call, `/repos/${head}/activity?ref=${encodeURIComponent(`refs/heads/${pr.head.ref}`)}`, 1);
-			const times = acts.filter((a) => PUSHES.has(a.activity_type)).map((a) => new Date(a.timestamp));
+			// pushes to the branch while the pull request was open; a reused branch name after it closed is other work
+			const closed = pr.closed_at ? new Date(pr.closed_at) : null;
+			const times = acts.filter((a) => PUSHES.has(a.activity_type)).map((a) => new Date(a.timestamp)).filter((t) => !closed || t <= closed);
 			if (times.length) return times;
 		} catch (err) {
 			if (!unreadable(err)) throw err;
