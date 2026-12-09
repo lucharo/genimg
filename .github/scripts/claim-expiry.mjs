@@ -40,7 +40,8 @@ export function parseClaim(body) {
  */
 export function leaseEnd({ claims = [], labeledAt = null, releasedAt = null, pushes = [], leaseHours = 24 }) {
 	const lease = leaseHours * HOUR;
-	const newest = claims.filter((c) => !releasedAt || c.at > releasedAt).sort((a, b) => b.at - a.at)[0];
+	// newest first; at the same second, the one later in the timeline (i)
+	const newest = claims.filter((c) => !releasedAt || c.at > releasedAt).sort((a, b) => b.at - a.at || (b.i ?? 0) - (a.i ?? 0))[0];
 	let start = null;
 	let end = null;
 	if (newest) {
@@ -86,34 +87,38 @@ async function pages(call, path, max = Infinity) {
 
 const unreadable = (err) => err?.status === 403 || err?.status === 404;
 
-/** When a linked pull request's branch was pushed: the repository's push records, else its head commit's date. */
+/** When a linked pull request's branch was pushed: its repository's push records, else its head commit's date. */
 async function pushTimes(call, full, number, now) {
 	const pr = await call("GET", `/repos/${full}/pulls/${number}`);
-	if (pr.head?.repo?.full_name?.toLowerCase() === full.toLowerCase()) {
+	const head = pr.head?.repo?.full_name; // the fork's, for a pull request from a fork
+	if (head) {
 		try {
-			const acts = await pages(call, `/repos/${full}/activity?ref=${encodeURIComponent(`refs/heads/${pr.head.ref}`)}`, 1);
+			const acts = await pages(call, `/repos/${head}/activity?ref=${encodeURIComponent(`refs/heads/${pr.head.ref}`)}`, 1);
 			const times = acts.filter((a) => PUSHES.has(a.activity_type)).map((a) => new Date(a.timestamp));
 			if (times.length) return times;
 		} catch (err) {
 			if (!unreadable(err)) throw err;
 		}
 	}
-	// a fork's branch, or no push record: the head commit's date, never later than now
+	// no push record to read: the head commit's date, and none at all for a date still ahead (it would renew forever)
 	const commit = await call("GET", `/repos/${full}/commits/${pr.head.sha}`);
 	const t = new Date(commit.commit.committer.date);
-	return [t > now ? now : t];
+	return t > now ? [] : [t];
 }
 
 /** Reads one issue's claim: { end, noticed } (noticed: the expiry comment is already posted for this claim). */
 async function evaluate({ call, repo, n, label, leaseHours, now, log }) {
-	const timeline = await pages(call, `/repos/${repo}/issues/${n}/timeline`);
+	const timeline = (await pages(call, `/repos/${repo}/issues/${n}/timeline`)).map((e, i) => ({ ...e, i }));
 	const at = (e) => new Date(e.created_at);
-	const claims = timeline.filter((e) => e.event === "commented" && parseClaim(e.body)).map((e) => ({ at: at(e), body: e.body }));
 	const ofLabel = timeline.filter((e) => (e.event === "labeled" || e.event === "unlabeled") && e.label?.name === label);
 	const lastOn = ofLabel.filter((e) => e.event === "labeled").at(-1);
 	const labeledAt = lastOn ? at(lastOn) : null;
-	const before = ofLabel.filter((e) => e.event === "unlabeled" && (!labeledAt || at(e) < labeledAt)).at(-1);
-	const releasedAt = before ? at(before) : null;
+	// claims before the label was last taken off belong to an earlier claim (timeline order, not timestamps, which tie)
+	const release = ofLabel.filter((e) => e.event === "unlabeled" && (!lastOn || e.i < lastOn.i)).at(-1);
+	const claims = timeline.filter((e) => e.event === "commented" && (!release || e.i > release.i) && parseClaim(e.body))
+		.map((e) => ({ at: at(e), i: e.i, body: e.body }));
+	// a pull request linked by hand (the Development box) leaves no reference this can follow
+	const handLinked = timeline.filter((e) => e.event === "connected").length > timeline.filter((e) => e.event === "disconnected").length;
 	const pushes = [];
 	const linked = new Set();
 	for (const e of timeline) {
@@ -129,10 +134,10 @@ async function evaluate({ call, repo, n, label, leaseHours, now, log }) {
 			log(`#${n}: skipped ${full}#${src.number} (${err.message})`);
 		}
 	}
-	const end = leaseEnd({ claims, labeledAt, releasedAt, pushes, leaseHours });
+	const end = leaseEnd({ claims, labeledAt, pushes, leaseHours });
 	const since = Math.max(labeledAt?.getTime() ?? 0, ...claims.map((c) => c.at.getTime()));
 	const noticed = timeline.some((e) => e.event === "commented" && String(e.body ?? "").startsWith(EXPIRED) && at(e).getTime() > since);
-	return { end, noticed };
+	return { end, noticed, handLinked };
 }
 
 /** Frees the lapsed claims in one repository. Returns { freed, live, errors } (issue numbers). */
@@ -148,10 +153,15 @@ export async function run({
 		const n = issue.number;
 		const args = { call, repo, n, label, leaseHours, now, log };
 		try {
-			let { end, noticed } = await evaluate(args);
-			if (end && end <= now && !dryRun) ({ end, noticed } = await evaluate(args)); // read again right before freeing it
+			let { end, noticed, handLinked } = await evaluate(args);
+			if (end && end <= now && !dryRun) ({ end, noticed, handLinked } = await evaluate(args)); // read again right before freeing it
 			if (!end) {
 				log(`#${n}: no claim comment or label event found; left alone`);
+				result.live.push(n);
+				continue;
+			}
+			if (end <= now && handLinked) {
+				log(`#${n}: lease ended ${end.toISOString()}, but a pull request linked by hand may be renewing it; left alone`);
 				result.live.push(n);
 				continue;
 			}

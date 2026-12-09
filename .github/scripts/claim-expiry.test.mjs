@@ -119,17 +119,43 @@ test("a push renews the lease from when it was pushed, read from the repository'
 	assert.deepEqual(writes(calls), []);
 });
 
-test("with no push record, or a fork's branch, the head commit's date counts, never later than now", async () => {
+test("a fork's push records are read from the fork; with none to read, the head commit's date counts unless it is still ahead", async () => {
 	const tl = [labeled("2026-12-01T00:00:00Z"), comment("2026-12-01T00:00:01Z", "taken by session c until 2026-12-01T06:00:00Z"), xref(40)];
 	const now = at("2026-12-02T12:00:00Z");
-	const ends = [];
-	const log = (l) => ends.push(l);
+	const lines = [];
+	const log = (l) => lines.push(l);
 	const base = { [LIST]: [{ number: 3 }], [`GET /repos/${R}/issues/3/timeline`]: tl };
+	const forkActivity = `GET /repos/someone/fork/activity?ref=${encodeURIComponent("refs/heads/fix/x")}`;
 	await run({ repo: R, token: "t", now, log, fetchImpl: fakeApi({ ...base, [`GET /repos/${R}/pulls/40`]: pr("fix/x"), [activity("fix/x")]: new Error("403"),
 		[`GET /repos/${R}/commits/sha-fix/x`]: { commit: { committer: { date: "2026-12-02T02:00:00Z" } } } }).fetchImpl });
 	await run({ repo: R, token: "t", now, log, fetchImpl: fakeApi({ ...base, [`GET /repos/${R}/pulls/40`]: pr("fix/x", "someone/fork"),
+		[forkActivity]: [{ activity_type: "force_push", timestamp: "2026-12-02T03:00:00Z" }] }).fetchImpl });
+	await run({ repo: R, token: "t", now, log, dryRun: true, fetchImpl: fakeApi({ ...base, [`GET /repos/${R}/pulls/40`]: pr("fix/x", "someone/fork"),
 		[`GET /repos/${R}/commits/sha-fix/x`]: { commit: { committer: { date: "2027-01-01T00:00:00Z" } } } }).fetchImpl });
-	assert.deepEqual(ends, ["#3: claimed until 2026-12-03T02:00:00.000Z", "#3: claimed until 2026-12-03T12:00:00.000Z"]);
+	assert.deepEqual(lines, ["#3: claimed until 2026-12-03T02:00:00.000Z", "#3: claimed until 2026-12-03T03:00:00.000Z",
+		"#3: would free (lease ended 2026-12-01T06:00:00Z)"]);
+});
+
+test("timeline order settles ties: of two claims in one second the later counts, and a release in the same second as the label still ends the old claim", async () => {
+	const lines = [];
+	await run({ repo: R, token: "t", now: at("2026-12-02T12:00:00Z"), log: (l) => lines.push(l), fetchImpl: fakeApi({
+		[LIST]: [{ number: 1 }, { number: 2 }],
+		[`GET /repos/${R}/issues/1/timeline`]: [labeled("2026-12-02T00:00:00Z"), comment("2026-12-02T00:00:01Z", "taken by session a until 2026-12-02T01:00:00Z"),
+			comment("2026-12-02T00:00:01Z", "taken by session a until 2026-12-04T00:00:00Z")],
+		[`GET /repos/${R}/issues/2/timeline`]: [labeled("2026-12-02T00:00:00Z"), comment("2026-12-02T00:00:01Z", "taken by session a until 2026-12-02T18:00:00Z"),
+			labeled("2026-12-02T10:00:00Z", "unlabeled"), labeled("2026-12-02T10:00:00Z")],
+	}).fetchImpl });
+	assert.deepEqual(lines, ["#1: claimed until 2026-12-04T00:00:00.000Z", "#2: claimed until 2026-12-03T10:00:00.000Z"]);
+});
+
+test("a pull request linked by hand, which leaves no reference to follow, keeps a lapsed claim", async () => {
+	const { calls, fetchImpl } = fakeApi({
+		[LIST]: [{ number: 1 }],
+		[`GET /repos/${R}/issues/1/timeline`]: [labeled("2026-12-01T00:00:00Z"), comment("2026-12-01T00:00:01Z", "taken by session a until 2026-12-01T06:00:00Z"), { event: "connected", created_at: "2026-12-01T01:00:00Z" }],
+	});
+	const r = await run({ repo: R, token: "t", now: at("2026-12-02T12:00:00Z"), fetchImpl, log: quiet });
+	assert.deepEqual(r, { freed: [], live: [1], errors: [] });
+	assert.deepEqual(writes(calls), []);
 });
 
 test("a claim renewed between the first read and freeing it is kept", async () => {
