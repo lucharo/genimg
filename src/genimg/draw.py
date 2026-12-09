@@ -969,7 +969,7 @@ const BOOT = /*__BOOT__*/;
   }
   // S.resolution is the user's pick and is never overwritten. The size sent and priced is derived
   // from it: the pick while this model and aspect allow it, else the nearest allowed size.
-  const RES_ORDER=["512","1K","2K","4K"];
+  const RES_ORDER=["512","1K","2K","4K","8K"];
   function selectedResolution(){
     const options=resolutionOptions();
     if(!options.length)return null;

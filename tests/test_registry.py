@@ -65,6 +65,16 @@ class SignatureInferenceTests(unittest.TestCase):
   def test_current_gemini_aliases_use_serving_stable_ids(self) -> None:
     self.assertEqual(registry.resolve("gdm:nb2")[1].model_id, "gemini-3.1-flash-image")
     self.assertEqual(registry.resolve("gdm:nbp")[1].model_id, "gemini-3-pro-image")
+    self.assertEqual(registry.resolve("gdm:nb3")[1].model_id, "gemini-nano-banana-3")
+    self.assertEqual(registry.resolve("gdm:nano-banana-3")[0], "gdm:nb3")
+    self.assertEqual(registry.resolve("gdm:nb2.1")[1].model_id, "gemini-nano-banana-2.1")
+    self.assertEqual(registry.resolve("gemini-nano-banana-3")[0], "gdm:nb3")
+
+  def test_unregistered_nano_banana_id_infers_google_global(self) -> None:
+    # Nano Banana 3 dropped "image" from its id; later ones should still resolve by shape.
+    alias, spec = registry.resolve("gemini-nano-banana-4")
+    self.assertEqual(alias, "gemini-nano-banana-4")
+    self.assertEqual((spec.provider, spec.region), ("google", "global"))
 
   def test_unregistered_gpt_image_infers_openai(self) -> None:
     _, spec = registry.resolve("gpt-image-9")
@@ -109,3 +119,19 @@ class RegistryHelperTests(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class CapabilitiesFitTheRequestTests(unittest.TestCase):
+  def test_every_advertised_size_and_thinking_level_builds_a_request(self) -> None:
+    # The CLI validates against capabilities, then builds a GenerateRequest: a value one
+    # accepts and the other rejects fails only after the dry run, at generation time.
+    from pathlib import Path
+
+    from genimg import providers
+    from genimg.interfaces import GenerateRequest
+    for alias, spec in registry.all_canonical().items():
+      caps = providers.get(spec.provider).capabilities(spec.model_id)
+      for res in caps.resolutions:
+        GenerateRequest(prompt="p", output=Path("o.png"), model=spec.model_id, resolution=res)
+      for level in caps.thinking_levels:
+        GenerateRequest(prompt="p", output=Path("o.png"), model=spec.model_id, thinking_level=level)

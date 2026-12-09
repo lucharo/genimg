@@ -4,7 +4,8 @@ Most new models need no code change. genimg resolves `--model` in this order:
 
 1. A curated alias in `registry.py`, such as `gdm:nb2`.
 2. A model id already in the registry, such as `gpt-image-2`.
-3. Any id a provider recognises by shape: `gpt-image-*` goes to OpenAI, `gemini-*image*` to Google.
+3. Any id a provider recognises by shape: `gpt-image-*` goes to OpenAI, `gemini-*image*` and
+   `gemini-nano-banana-*` to Google.
 
 So a new model works straight away with its full id:
 

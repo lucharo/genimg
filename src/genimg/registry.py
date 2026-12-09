@@ -17,8 +17,13 @@ _REGISTRY: dict[str, ModelSpec | str] = {
   "codex:image": ModelSpec("codex", "codex:image", quality_rank=0),
   # Google DeepMind / Gemini Image. Canonical alias is gdm:<short>; descriptive
   # nano-banana* names are kept for discoverability. Bare model ids also resolve.
+  # Nano Banana 3 and 2.1: Vertex serves them on the global endpoint only.
+  "gdm:nb3":             ModelSpec("google", "gemini-nano-banana-3",           region="global", quality_rank=11),
+  "gdm:nano-banana-3":   "gdm:nb3",
   "gdm:nbp":             ModelSpec("google", "gemini-3-pro-image",             region="global", quality_rank=10),
   "gdm:nano-banana-pro": "gdm:nbp",
+  "gdm:nb2.1":           ModelSpec("google", "gemini-nano-banana-2.1",         region="global", quality_rank=9),
+  "gdm:nano-banana-2.1": "gdm:nb2.1",
   "gdm:nb2":             ModelSpec("google", "gemini-3.1-flash-image",         region="global", quality_rank=8),
   "gdm:nano-banana-2":   "gdm:nb2",
   "gdm:nb2-lite":        ModelSpec("google", "gemini-3.1-flash-lite-image",    region="global", quality_rank=6),
@@ -109,7 +114,7 @@ def resolve(name: str) -> tuple[str, ModelSpec]:
     return name, inferred
   raise ValueError(
     f"unknown model {name!r}. Run `genimg models` to see aliases, or pass a full provider "
-    f"model id (gpt-image-* or gemini-*-image)."
+    f"model id (gpt-image-*, gemini-*-image or gemini-nano-banana-*)."
   )
 
 

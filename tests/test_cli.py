@@ -171,6 +171,20 @@ class ModelOptionDryRunTests(unittest.TestCase):
       self.assertEqual(exit_code, 0, output)
       self.assertIn(f"thinking={level}", output)
 
+  def test_nb3_takes_medium_thinking_and_8k(self) -> None:
+    exit_code, output = self._dry_run("-m", "gdm:nb3", "--thinking", "medium", "-r", "8K")
+    self.assertEqual(exit_code, 0, output)
+    self.assertIn("thinking=medium", output)
+    self.assertIn("r=8K", output)
+
+  def test_medium_thinking_and_8k_rejected_where_unsupported(self) -> None:
+    exit_code, output = self._dry_run("-m", "gdm:nb2", "--thinking", "medium")
+    self.assertEqual(exit_code, 1, output)
+    self.assertIn("must be one of ['minimal', 'high']", output)
+    exit_code, output = self._dry_run("-m", "gdm:nb2.1", "-r", "8K")
+    self.assertEqual(exit_code, 1, output)
+    self.assertIn("supports image sizes: 1K, 2K, 4K", output)
+
   def test_gpt_image_1_family_rejects_sizes_beyond_the_1024_square(self) -> None:
     models = (("oai:gi1", "gpt-image-1"), ("oai:gi1-mini", "gpt-image-1-mini"),
               ("oai:gi1.5", "gpt-image-1.5"))

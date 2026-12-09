@@ -6,7 +6,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, NoReturn, get_args
 
 import click
 import typer
@@ -31,7 +31,7 @@ from . import grid as grid_module
 from . import setup as setup_module
 from .auth import resolve as auth_resolve
 from .generate import generate as run_generate
-from .interfaces import GenerateRequest, IImageGen
+from .interfaces import GenerateRequest, IImageGen, ThinkingLevel
 
 _PIPED_WIDTH = 200
 
@@ -207,11 +207,11 @@ def _run(
   open_after: Annotated[bool, typer.Option("--open", rich_help_panel=_PANEL_OUTPUT,
     help="Open the grid (n>1) or first image (n=1) in browser.")] = False,
   resolution: Annotated[str | None, typer.Option("-r", "--resolution", rich_help_panel=_PANEL_CORE,
-    help="512 | 1K | 2K | 4K. Options depend on the selected model.")] = None,
+    help="512 | 1K | 2K | 4K | 8K. Options depend on the selected model (8K: gdm:nb3 only).")] = None,
   quality: Annotated[str | None, typer.Option("-q", "--quality", rich_help_panel=_PANEL_OPENAI,
     help="low | medium (default) | high | auto; GPT Image 2.5 also supports xhigh | max.")] = None,
   thinking_level: Annotated[str | None, typer.Option("--thinking", rich_help_panel=_PANEL_GOOGLE,
-    help="minimal | high. Gemini 3.1 Flash Image and Flash Lite Image only; high trades latency for more reasoning.")] = None,
+    help="minimal | medium | high. Nano Banana 3, 2.1, 2 and 2 Lite only (medium on 3 and 2.1 only); high trades latency for more reasoning.")] = None,
   auth: Annotated[str | None, typer.Option("--auth", rich_help_panel=_PANEL_OPENAI,
     help="azure | direct — force an OpenAI auth mode for this run (default: profile, else env auto-detect).")] = None,
   region: Annotated[str | None, typer.Option("--region", rich_help_panel=_PANEL_GOOGLE,
@@ -1125,11 +1125,13 @@ def _validate_provider_flags(
       _die(f"--quality for {model_id} must be one of {list(caps.qualities)}, got {quality!r}")
 
   if thinking_level is not None:
-    if thinking_level not in {"minimal", "high"}:
-      _die(f"--thinking must be minimal or high, got {thinking_level!r}")
+    if thinking_level not in get_args(ThinkingLevel):
+      _die(f"--thinking must be minimal, medium or high, got {thinking_level!r}")
     if not caps.thinking_levels:
-      _die("--thinking is supported only by Gemini 3.1 Flash Image and Flash Lite Image "
-           "(-m gdm:nb2, gdm:nb2-lite).")
+      _die("--thinking is supported only by Nano Banana 3, 2.1, 2 and 2 Lite "
+           "(-m gdm:nb3, gdm:nb2.1, gdm:nb2, gdm:nb2-lite).")
+    if thinking_level not in caps.thinking_levels:
+      _die(f"--thinking for {model_id} must be one of {list(caps.thinking_levels)}, got {thinking_level!r}")
 
   if resolution is not None and resolution not in _RESOLUTION_VALUES:
     _die(f"--resolution must be one of {sorted(_RESOLUTION_VALUES)}, got {resolution!r}")

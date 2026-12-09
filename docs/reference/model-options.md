@@ -1,7 +1,7 @@
 # Model-specific options
 
 - **Gemini can return a whole set in one request** with `--mode batch`.
-- **Gemini 3.1 can think harder before it draws** with `--thinking high`.
+- **Nano Banana 3, 2.1 and 2 can think harder before they draw** with `--thinking high`.
 - **Gemini can reply with text.** genimg prints it but does not save it.
 - **Only GPT Image 2.5 has `xhigh` and `max` quality.**
 - **Codex picks the model and size for you.** `--aspect-ratio` is only a request.
@@ -12,10 +12,10 @@ flag the model can't use, even on `--dry-run`.
 | Flag | Gemini (`gdm:`) | OpenAI (`oai:`) | Codex (`codex:image`) |
 | --- | --- | --- | --- |
 | `--mode batch` | ✅ | ❌ | ❌ |
-| `--thinking` | ✅ `gdm:nb2`, `gdm:nb2-lite` only | ❌ | ❌ |
+| `--thinking` | ✅ `gdm:nb3`, `gdm:nb2.1`, `gdm:nb2`, `gdm:nb2-lite`; `medium` on `nb3` and `nb2.1` only | ❌ | ❌ |
 | `--quality` | ❌ | ✅ `xhigh`, `max` on 2.5 only | ❌ |
 | `--resolution` | ✅ [by model](models.md#gemini) | ✅ [size table](models.md#openai), `1K` only on GPT Image 1.x | ❌ |
-| `--aspect-ratio` | ✅ 10 ratios, 14 on `gdm:nb2`, `gdm:nb2-lite` | ✅ 5 ratios, `1:1` only on GPT Image 1.x | ✅ as a prompt request |
+| `--aspect-ratio` | ✅ 10 ratios, 14 on `gdm:nb3`, `gdm:nb2.1`, `gdm:nb2`, `gdm:nb2-lite` | ✅ 5 ratios, `1:1` only on GPT Image 1.x | ✅ as a prompt request |
 | `--input`, reference images | ✅ | ✅ up to 16 files | ✅ |
 | `--region` | ✅ | ❌ | ❌ |
 | `--project` | ✅ | ❌ | ❌ |

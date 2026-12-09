@@ -23,6 +23,9 @@ _GEMINI_ASPECTS = frozenset({"1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9
 # Rough public per-image rates (Vertex pricing + cloudprice.net); keyed by stable model id and
 # max-edge resolution. None = provider default size.
 _PER_IMAGE: dict[str, dict[str | None, float]] = {
+  # Nano Banana 3 and 2.1: Vertex pricing notes [4] and [5], read 2026-12-09.
+  "gemini-nano-banana-3":        {None: 0.034, "1K": 0.034, "2K": 0.05, "4K": 0.113, "8K": 0.34},
+  "gemini-nano-banana-2.1":      {None: 0.034, "1K": 0.034, "2K": 0.05, "4K": 0.113},
   "gemini-3-pro-image":          {None: 0.134, "1K": 0.134, "2K": 0.134, "4K": 0.24},
   "gemini-3.1-flash-image":      {None: 0.067, "512": 0.045, "1K": 0.067, "2K": 0.101, "4K": 0.151},
   "gemini-3.1-flash-lite-image": {None: 0.034, "1K": 0.034, "2K": 0.05, "4K": 0.076},
@@ -36,6 +39,11 @@ _PER_IMAGE: dict[str, dict[str | None, float]] = {
 # The Gemini Developer API (the `direct` route, which has no region) charges the global rates:
 # https://ai.google.dev/gemini-api/docs/pricing, read 2026-12-01.
 _USAGE_USD_PER_M: dict[str, dict[str, dict[str, float]]] = {
+  # Global only: both serve on no other endpoint (Vertex pricing, read 2026-12-09).
+  "gemini-nano-banana-3": {"global": {"input_text": 1.5, "input_image": 1.5, "input_cached": 0.15,
+                                      "output_text": 7.5, "output_image": 30.0}},
+  "gemini-nano-banana-2.1": {"global": {"input_text": 1.5, "input_image": 1.5, "input_cached": 0.15,
+                                        "output_text": 7.5, "output_image": 30.0}},
   "gemini-3-pro-image": {"global": {"input_text": 2.0, "input_image": 2.0, "input_cached": 0.2,
                                     "output_text": 12.0, "output_image": 120.0}},
   "gemini-3.1-flash-image": {
@@ -239,6 +247,14 @@ class GoogleProvider(Provider):
 
   def capabilities(self, model_id: str) -> Capabilities:
     mid = _stable_id(model_id)
+    # Nano Banana 3 and 2.1: https://docs.cloud.google.com/gemini/platform/models/guides/gemini-nano-banana-3
+    # ("Supported thinking levels: MINIMAL, MEDIUM, HIGH (Default: MEDIUM)", read 2026-12-09).
+    if mid.startswith("gemini-nano-banana-3"):
+      return Capabilities(resolutions=frozenset({"1K", "2K", "4K", "8K"}), aspect_ratios=ALL_ASPECTS,
+                          thinking_levels=("minimal", "medium", "high"), batch=True)
+    if mid.startswith("gemini-nano-banana-2.1"):
+      return Capabilities(resolutions=frozenset({"1K", "2K", "4K"}), aspect_ratios=ALL_ASPECTS,
+                          thinking_levels=("minimal", "medium", "high"), batch=True)
     if mid.startswith("gemini-3.1-flash-lite-image"):
       # Thinking levels: https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite-image
       # ("Thinking: Supported (minimal and high)", read 2026-09-25).
@@ -255,7 +271,7 @@ class GoogleProvider(Provider):
   def infer_model(self, model_id: str):
     from ..registry import ModelSpec
     mid = model_id.lower()
-    if mid.startswith("gemini-") and "image" in mid:
+    if mid.startswith("gemini-") and ("image" in mid or mid.startswith("gemini-nano-banana-")):
       return ModelSpec("google", model_id, region="global", quality_rank=0)
     return None
 
