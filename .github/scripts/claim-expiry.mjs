@@ -3,10 +3,11 @@
 //
 // A claim is the `claimed` label plus a comment:
 //   taken by session <name> (<id>) until <ISO-8601 UTC time>
-// The newest such comment sets the lease, and editing its "until" moves it. Any push to a pull request linked to the
-// issue renews the lease to that push plus CLAIM_LEASE_HOURS. A claim comment without an "until", or a label with no
-// claim comment, gets CLAIM_LEASE_HOURS from when it was made. Once the lease has passed, this removes the label and
-// comments "claim expired; free to pick up". Releasing a claim early is removing the label by hand, with a comment.
+// The newest such comment since the label was last put on sets the lease, and editing its "until" moves it. Any push to
+// a pull request linked to the issue renews the lease to that push plus CLAIM_LEASE_HOURS. A claim comment without an
+// "until", or a label with no claim comment, gets CLAIM_LEASE_HOURS from when it was made. Once the lease has passed,
+// this comments "claim expired; free to pick up" and removes the label. Releasing a claim early is removing the label
+// by hand, with a comment.
 //
 // The same file sits in every repository that uses claims: change them all together.
 //
@@ -16,8 +17,10 @@ import { pathToFileURL } from "node:url";
 import { appendFileSync } from "node:fs";
 
 const HOUR = 3600_000;
-const CLAIM = /\btaken by\b/i;
+const CLAIM = /\btaken by\s+(?:session\s+[\w.-]|@[\w.-])/i;
 const UNTIL = /\buntil\s+`?(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(Z|UTC|[+-]\d{2}:?\d{2})`?/i;
+const EXPIRED = "claim expired; free to pick up";
+const PUSHES = new Set(["push", "force_push", "branch_creation"]);
 
 /** The claim a comment makes: null when it makes none, else { until } (a Date, or null when it names no time). */
 export function parseClaim(body) {
@@ -31,12 +34,13 @@ export function parseClaim(body) {
 
 /**
  * When a claim's lease ends, or null when nothing says when it began.
- * claims: [{ at: Date, body }] (claim comments, any order); labeledAt: the label's newest `labeled` event (Date|null);
- * pushes: Dates of pushes to linked pull requests.
+ * claims: [{ at: Date, body }] (claim comments, any order); labeledAt: the label's newest `labeled` event; releasedAt:
+ * the newest `unlabeled` event before it (claims before a release belong to an earlier claim); pushes: Dates of pushes
+ * to linked pull requests.
  */
-export function leaseEnd({ claims = [], labeledAt = null, pushes = [], leaseHours = 24 }) {
+export function leaseEnd({ claims = [], labeledAt = null, releasedAt = null, pushes = [], leaseHours = 24 }) {
 	const lease = leaseHours * HOUR;
-	const newest = [...claims].sort((a, b) => b.at - a.at)[0];
+	const newest = claims.filter((c) => !releasedAt || c.at > releasedAt).sort((a, b) => b.at - a.at)[0];
 	let start = null;
 	let end = null;
 	if (newest) {
@@ -44,7 +48,7 @@ export function leaseEnd({ claims = [], labeledAt = null, pushes = [], leaseHour
 		end = parseClaim(newest.body)?.until ?? new Date(newest.at.getTime() + lease);
 	}
 	if (labeledAt && (!newest || (labeledAt > newest.at && labeledAt > end))) {
-		// no claim comment, or the label was put back after the last claim had run out
+		// no claim comment, or the label went on after the last claim had already run out
 		start = labeledAt;
 		end = new Date(labeledAt.getTime() + lease);
 	}
@@ -65,18 +69,70 @@ function api({ token, apiUrl, fetchImpl }) {
 			},
 			body: body ? JSON.stringify(body) : undefined,
 		});
-		if (!res.ok) throw new Error(`${method} ${path}: HTTP ${res.status}`);
+		if (!res.ok) throw Object.assign(new Error(`${method} ${path}: HTTP ${res.status}`), { status: res.status });
 		return res.status === 204 ? null : res.json();
 	};
 }
 
-async function pages(call, path) {
+async function pages(call, path, max = Infinity) {
 	const out = [];
-	for (let page = 1; ; page++) {
+	for (let page = 1; page <= max; page++) {
 		const batch = await call("GET", `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
 		out.push(...batch);
-		if (batch.length < 100) return out;
+		if (batch.length < 100) break;
 	}
+	return out;
+}
+
+const unreadable = (err) => err?.status === 403 || err?.status === 404;
+
+/** When a linked pull request's branch was pushed: the repository's push records, else its head commit's date. */
+async function pushTimes(call, full, number, now) {
+	const pr = await call("GET", `/repos/${full}/pulls/${number}`);
+	if (pr.head?.repo?.full_name?.toLowerCase() === full.toLowerCase()) {
+		try {
+			const acts = await pages(call, `/repos/${full}/activity?ref=${encodeURIComponent(`refs/heads/${pr.head.ref}`)}`, 1);
+			const times = acts.filter((a) => PUSHES.has(a.activity_type)).map((a) => new Date(a.timestamp));
+			if (times.length) return times;
+		} catch (err) {
+			if (!unreadable(err)) throw err;
+		}
+	}
+	// a fork's branch, or no push record: the head commit's date, never later than now
+	const commit = await call("GET", `/repos/${full}/commits/${pr.head.sha}`);
+	const t = new Date(commit.commit.committer.date);
+	return [t > now ? now : t];
+}
+
+/** Reads one issue's claim: { end, noticed } (noticed: the expiry comment is already posted for this claim). */
+async function evaluate({ call, repo, n, label, leaseHours, now, log }) {
+	const timeline = await pages(call, `/repos/${repo}/issues/${n}/timeline`);
+	const at = (e) => new Date(e.created_at);
+	const claims = timeline.filter((e) => e.event === "commented" && parseClaim(e.body)).map((e) => ({ at: at(e), body: e.body }));
+	const ofLabel = timeline.filter((e) => (e.event === "labeled" || e.event === "unlabeled") && e.label?.name === label);
+	const lastOn = ofLabel.filter((e) => e.event === "labeled").at(-1);
+	const labeledAt = lastOn ? at(lastOn) : null;
+	const before = ofLabel.filter((e) => e.event === "unlabeled" && (!labeledAt || at(e) < labeledAt)).at(-1);
+	const releasedAt = before ? at(before) : null;
+	const pushes = [];
+	const linked = new Set();
+	for (const e of timeline) {
+		const src = e.event === "cross-referenced" ? e.source?.issue : null;
+		const full = src?.repository?.full_name;
+		if (!src?.pull_request || !full || linked.has(`${full}#${src.number}`)) continue;
+		linked.add(`${full}#${src.number}`);
+		try {
+			pushes.push(...(await pushTimes(call, full, src.number, now)));
+		} catch (err) {
+			// a pull request in another repository this token cannot see says nothing either way; any other failure is an error
+			if (full.toLowerCase() === repo.toLowerCase() || !unreadable(err)) throw err;
+			log(`#${n}: skipped ${full}#${src.number} (${err.message})`);
+		}
+	}
+	const end = leaseEnd({ claims, labeledAt, releasedAt, pushes, leaseHours });
+	const since = Math.max(labeledAt?.getTime() ?? 0, ...claims.map((c) => c.at.getTime()));
+	const noticed = timeline.some((e) => e.event === "commented" && String(e.body ?? "").startsWith(EXPIRED) && at(e).getTime() > since);
+	return { end, noticed };
 }
 
 /** Frees the lapsed claims in one repository. Returns { freed, live, errors } (issue numbers). */
@@ -90,33 +146,10 @@ export async function run({
 		.filter((i) => !i.pull_request);
 	for (const issue of issues) {
 		const n = issue.number;
+		const args = { call, repo, n, label, leaseHours, now, log };
 		try {
-			const timeline = await pages(call, `/repos/${repo}/issues/${n}/timeline`);
-			const claims = timeline
-				.filter((e) => e.event === "commented" && parseClaim(e.body))
-				.map((e) => ({ at: new Date(e.created_at), body: e.body }));
-			const labeled = timeline.filter((e) => e.event === "labeled" && e.label?.name === label).map((e) => new Date(e.created_at));
-			const labeledAt = labeled.length ? new Date(Math.max(...labeled)) : null;
-			const pushes = [];
-			const linked = new Set();
-			for (const e of timeline) {
-				const src = e.event === "cross-referenced" ? e.source?.issue : null;
-				const full = src?.repository?.full_name;
-				if (!src?.pull_request || !full) continue;
-				const key = `${full}#${src.number}`;
-				if (linked.has(key)) continue;
-				linked.add(key);
-				try {
-					const pr = await call("GET", `/repos/${full}/pulls/${src.number}`);
-					const commit = await call("GET", `/repos/${full}/commits/${pr.head.sha}`);
-					pushes.push(new Date(commit.commit.committer.date));
-				} catch (err) {
-					// a pull request in another repository this token cannot read says nothing either way
-					if (full.toLowerCase() === repo.toLowerCase()) throw err;
-					log(`#${n}: skipped ${key} (${err.message})`);
-				}
-			}
-			const end = leaseEnd({ claims, labeledAt, pushes, leaseHours });
+			let { end, noticed } = await evaluate(args);
+			if (end && end <= now && !dryRun) ({ end, noticed } = await evaluate(args)); // read again right before freeing it
 			if (!end) {
 				log(`#${n}: no claim comment or label event found; left alone`);
 				result.live.push(n);
@@ -127,13 +160,14 @@ export async function run({
 				result.live.push(n);
 				continue;
 			}
-			const note = `claim expired; free to pick up (the lease ended ${end.toISOString().replace(/\.\d+Z$/, "Z")}).`;
+			const ended = end.toISOString().replace(/\.\d+Z$/, "Z");
 			if (dryRun) {
-				log(`#${n}: would free (lease ended ${end.toISOString()})`);
+				log(`#${n}: would free (lease ended ${ended})`);
 			} else {
+				// the notice first: if removing the label then fails, the next run removes it without a second notice
+				if (!noticed) await call("POST", `/repos/${repo}/issues/${n}/comments`, { body: `${EXPIRED} (the lease ended ${ended}).` });
 				await call("DELETE", `/repos/${repo}/issues/${n}/labels/${encodeURIComponent(label)}`);
-				await call("POST", `/repos/${repo}/issues/${n}/comments`, { body: note });
-				log(`#${n}: freed (lease ended ${end.toISOString()})`);
+				log(`#${n}: freed (lease ended ${ended})`);
 			}
 			result.freed.push(n);
 		} catch (err) {
