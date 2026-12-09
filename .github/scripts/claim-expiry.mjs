@@ -87,16 +87,19 @@ async function pages(call, path, max = Infinity, size = 100) {
 
 const unreadable = (err) => err?.status === 403 || err?.status === 404;
 
-/** When a linked pull request's branch was pushed: its repository's push records, else its head commit's date. */
+/**
+ * When a linked pull request was pushed. Open: its branch's newest push records (in its own repository, a fork's
+ * included), else its head commit's date. Closed: when it closed, the latest any push to it can be (pushes to a reused
+ * branch name afterwards are other work).
+ */
 async function pushTimes(call, full, number, clock) {
 	const pr = await call("GET", `/repos/${full}/pulls/${number}`);
+	if (pr.closed_at) return [new Date(pr.closed_at)];
 	const head = pr.head?.repo?.full_name; // the fork's, for a pull request from a fork
 	if (head) {
 		try {
 			const acts = await pages(call, `/repos/${head}/activity?ref=${encodeURIComponent(`refs/heads/${pr.head.ref}`)}`, 1);
-			// pushes to the branch while the pull request was open; a reused branch name after it closed is other work
-			const closed = pr.closed_at ? new Date(pr.closed_at) : null;
-			const times = acts.filter((a) => PUSHES.has(a.activity_type)).map((a) => new Date(a.timestamp)).filter((t) => !closed || t <= closed);
+			const times = acts.filter((a) => PUSHES.has(a.activity_type)).map((a) => new Date(a.timestamp));
 			if (times.length) return times;
 		} catch (err) {
 			if (!unreadable(err)) throw err;
