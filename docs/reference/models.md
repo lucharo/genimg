@@ -8,13 +8,17 @@
 
 | Alias | Model id | Cost per image by `--resolution` | Aspect ratios | `--thinking` |
 | --- | --- | --- | --- | --- |
+| `gdm:nb3` | [`gemini-nano-banana-3`](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3) | 1K $0.034 · 2K $0.05 · 4K $0.113 · 8K $0.34 | extended | `minimal` `medium` `high` |
 | `gdm:nbp` | [`gemini-3-pro-image`](https://ai.google.dev/gemini-api/docs/models/gemini-3-pro-image) | 1K $0.134 · 2K $0.134 · 4K $0.24 | classic | ❌ |
+| `gdm:nb2.1` | [`gemini-nano-banana-2.1`](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-2-1) | 1K $0.034 · 2K $0.05 · 4K $0.113 | extended | `minimal` `medium` `high` |
 | `gdm:nb2` | [`gemini-3.1-flash-image`](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-image) | 512 $0.045 · 1K $0.067 · 2K $0.101 · 4K $0.151 | extended | `minimal` `high` |
 | `gdm:nb2-lite` | [`gemini-3.1-flash-lite-image`](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite-image) | 1K $0.034 | extended | `minimal` `high` |
 
 - **Classic** aspect ratios: `1:1 2:3 3:2 3:4 4:3 4:5 5:4 9:16 16:9 21:9`. **Extended** adds
   `1:4 4:1 1:8 8:1`.
 - Every Gemini model accepts `--mode batch`. Aspect ratio does not change the price.
+- `gdm:nb3` and `gdm:nb2.1` are tested on Vertex AI, where Google serves them on the `global`
+  endpoint only. Without `--thinking` they think at `medium`.
 
 ## OpenAI
 
@@ -77,7 +81,7 @@ genimg records an API-equivalent price range for Codex runs, for comparison only
 ## Other ids
 
 - An id missing from the tables still works if it matches `gpt-image-*` (OpenAI) or
-  `gemini-*-image*` (Google), dated snapshots included.
+  `gemini-*-image*` or `gemini-nano-banana-*` (Google), dated snapshots included.
 - `gdm:imagen4` errors and points to `gdm:nb2`, because Google retired Imagen 4.
 
 ## Prices last checked
@@ -85,6 +89,7 @@ genimg records an API-equivalent price range for Codex runs, for comparison only
 | Provider | Source | Checked |
 | --- | --- | --- |
 | Google | [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing), [Vertex AI pricing](https://cloud.google.com/vertex-ai/generative-ai/pricing) | 25 September 2026 |
+| Nano Banana 3, 2.1 | [Vertex AI pricing](https://cloud.google.com/vertex-ai/generative-ai/pricing) | 9 December 2026 |
 | OpenAI | [API pricing](https://developers.openai.com/api/docs/pricing), [image cost calculator](https://developers.openai.com/api/docs/guides/image-generation#calculating-costs) | 24 September 2026 |
 | GPT Image 2.6 | [API pricing](https://developers.openai.com/api/docs/pricing), [image cost calculator](https://developers.openai.com/api/docs/guides/image-generation#calculating-costs) | 5 November 2026 |
 | Codex | [Codex pricing](https://learn.chatgpt.com/docs/pricing) | 25 September 2026 |

@@ -121,6 +121,14 @@ class CostEstimateTests(unittest.TestCase):
       0.134,
     )
 
+  def test_nano_banana_3_priced_per_resolution_tier(self) -> None:
+    def est(model_id: str, res: str | None) -> float | None:
+      return cost.estimate(provider="google", model_id=model_id, n=1, resolution=res)
+    self.assertAlmostEqual(est("gemini-nano-banana-3", None), 0.034)
+    self.assertAlmostEqual(est("gemini-nano-banana-3", "4K"), 0.113)
+    self.assertAlmostEqual(est("gemini-nano-banana-3", "8K"), 0.34)
+    self.assertAlmostEqual(est("gemini-nano-banana-2.1", "2K"), 0.05)
+
   def test_ga_and_preview_ids_price_identically(self) -> None:
     # Saved metadata may still contain the retired preview id; price it like the stable id.
     ga = cost.estimate(provider="google", model_id="gemini-3.1-flash-image", n=1)

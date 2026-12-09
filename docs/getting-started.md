@@ -61,6 +61,7 @@ genimg has no built-in default model. Pass `-m`, or save a default.
 
 | Alias | Provider | Use it for |
 | --- | --- | --- |
+| `gdm:nb3` | Google | Nano Banana 3, the newest Gemini model, up to 8K |
 | `gdm:nb2` | Google | Fast, cheap exploration; follows layouts and diagrams well |
 | `gdm:nbp` | Google | Photographic and painterly quality |
 | `gdm:nb2-lite` | Google | The cheapest Gemini model, 1K only |

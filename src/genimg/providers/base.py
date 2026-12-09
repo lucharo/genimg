@@ -23,7 +23,7 @@ if TYPE_CHECKING:
   from ..registry import ModelSpec
 
 
-ALL_RESOLUTIONS: frozenset[str] = frozenset({"512", "1K", "2K", "4K"})
+ALL_RESOLUTIONS: frozenset[str] = frozenset({"512", "1K", "2K", "4K", "8K"})
 ALL_ASPECTS: frozenset[str] = frozenset({
   "1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1",
   "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9",
@@ -71,7 +71,7 @@ class Capabilities:
 
 
 def _res_order(res: str) -> int:
-  return {"512": 0, "1K": 1, "2K": 2, "4K": 3}.get(res, 9)
+  return {"512": 0, "1K": 1, "2K": 2, "4K": 3, "8K": 4}.get(res, 9)
 
 
 class Provider(ABC):

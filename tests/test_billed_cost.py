@@ -108,6 +108,13 @@ class GeminiUsageTests(unittest.TestCase):
     self.assertAlmostEqual(google.price_usage("gemini-3.1-flash-image", usage, "us-central1"),
                            (14 * 0.55 + 212 * 3.3 + 1120 * 66) / 1_000_000)
 
+  def test_nano_banana_3_prices_image_and_thinking_tokens(self) -> None:
+    # Token counts from a real 2K generation on 2026-12-09.
+    usage = Usage(input_text=14, output_text=1077, output_image=1680, endpoint="vertex:global")
+    # Vertex global: $1.50/M input, $7.50/M text and thinking output, $30/M image output.
+    self.assertAlmostEqual(get("google").price_usage("gemini-nano-banana-3", usage),
+                           (14 * 1.5 + 1077 * 7.5 + 1680 * 30) / 1_000_000)
+
   def test_an_edit_splits_its_input_image_tokens_out(self) -> None:
     usage = gp.usage_from(gemini_response("gemini-3-pro-image-edit.json"))
     self.assertEqual(usage, Usage(input_text=20, input_image=560, output_text=4, output_image=1120))
