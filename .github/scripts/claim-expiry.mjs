@@ -75,12 +75,12 @@ function api({ token, apiUrl, fetchImpl }) {
 	};
 }
 
-async function pages(call, path, max = Infinity) {
+async function pages(call, path, max = Infinity, size = 100) {
 	const out = [];
 	for (let page = 1; page <= max; page++) {
-		const batch = await call("GET", `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+		const batch = await call("GET", `${path}${path.includes("?") ? "&" : "?"}per_page=${size}&page=${page}`);
 		out.push(...batch);
-		if (batch.length < 100) break;
+		if (batch.length < size) break;
 	}
 	return out;
 }
@@ -88,7 +88,7 @@ async function pages(call, path, max = Infinity) {
 const unreadable = (err) => err?.status === 403 || err?.status === 404;
 
 /** When a linked pull request's branch was pushed: its repository's push records, else its head commit's date. */
-async function pushTimes(call, full, number, now) {
+async function pushTimes(call, full, number, clock) {
 	const pr = await call("GET", `/repos/${full}/pulls/${number}`);
 	const head = pr.head?.repo?.full_name; // the fork's, for a pull request from a fork
 	if (head) {
@@ -105,12 +105,12 @@ async function pushTimes(call, full, number, now) {
 	// no push record to read: the head commit's date, and none at all for a date still ahead (it would renew forever)
 	const commit = await call("GET", `/repos/${full}/commits/${pr.head.sha}`);
 	const t = new Date(commit.commit.committer.date);
-	return t > now ? [] : [t];
+	return t > clock() ? [] : [t]; // the clock read now, so a commit made during this run still counts
 }
 
 /** Reads one issue's claim: { end, noticed } (noticed: the expiry comment is already posted for this claim). */
-async function evaluate({ call, repo, n, label, leaseHours, now, log }) {
-	const timeline = (await pages(call, `/repos/${repo}/issues/${n}/timeline`)).map((e, i) => ({ ...e, i }));
+async function evaluate({ call, repo, n, label, leaseHours, clock, pageSize, log }) {
+	const timeline = (await pages(call, `/repos/${repo}/issues/${n}/timeline`, Infinity, pageSize)).map((e, i) => ({ ...e, i }));
 	const at = (e) => new Date(e.created_at);
 	const ofLabel = timeline.filter((e) => (e.event === "labeled" || e.event === "unlabeled") && e.label?.name === label);
 	const lastOn = ofLabel.filter((e) => e.event === "labeled").at(-1);
@@ -129,7 +129,7 @@ async function evaluate({ call, repo, n, label, leaseHours, now, log }) {
 		if (!src?.pull_request || !full || linked.has(`${full}#${src.number}`)) continue;
 		linked.add(`${full}#${src.number}`);
 		try {
-			pushes.push(...(await pushTimes(call, full, src.number, now)));
+			pushes.push(...(await pushTimes(call, full, src.number, clock)));
 		} catch (err) {
 			// a pull request in another repository this token cannot see says nothing either way; any other failure is an error
 			if (full.toLowerCase() === repo.toLowerCase() || !unreadable(err)) throw err;
@@ -144,8 +144,8 @@ async function evaluate({ call, repo, n, label, leaseHours, now, log }) {
 
 /** Frees the lapsed claims in one repository. Returns { freed, live, errors } (issue numbers). */
 export async function run({
-	repo, token, label = "claimed", leaseHours = 24, dryRun = false, now = new Date(),
-	apiUrl = "https://api.github.com", fetchImpl = fetch, log = console.log,
+	repo, token, label = "claimed", leaseHours = 24, dryRun = false, clock = () => new Date(), now = clock(),
+	apiUrl = "https://api.github.com", fetchImpl = fetch, log = console.log, pageSize = 100,
 }) {
 	const call = api({ token, apiUrl, fetchImpl });
 	const result = { freed: [], live: [], errors: [] };
@@ -153,7 +153,7 @@ export async function run({
 		.filter((i) => !i.pull_request);
 	for (const issue of issues) {
 		const n = issue.number;
-		const args = { call, repo, n, label, leaseHours, now, log };
+		const args = { call, repo, n, label, leaseHours, clock, pageSize, log };
 		try {
 			let { end, noticed, handLinked } = await evaluate(args);
 			if (end && end <= now && !dryRun) ({ end, noticed, handLinked } = await evaluate(args)); // read again right before freeing it

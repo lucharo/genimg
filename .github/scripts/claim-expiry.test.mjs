@@ -68,8 +68,9 @@ test("leaseEnd: a push to a linked pull request after the claim renews the lease
 function fakeApi(routes) {
 	const calls = [];
 	const fetchImpl = async (url, init) => {
-		const path = url.replace("https://api.github.com", "").replace(/[?&]per_page=100&page=1$/, "");
-		const key = `${init.method} ${path}`;
+		const m = url.match(/[?&]per_page=\d+&page=(\d+)$/);
+		const path = url.replace("https://api.github.com", "").replace(/[?&]per_page=\d+&page=\d+$/, "");
+		const key = m && m[1] !== "1" ? `${init.method} ${path} page=${m[1]}` : `${init.method} ${path}`;
 		calls.push({ key, body: init.body ? JSON.parse(init.body) : undefined });
 		let r = routes[key];
 		if (typeof r === "function") r = r();
@@ -141,10 +142,14 @@ test("a fork's push records are read from the fork; with none to read, the head 
 		[`GET /repos/${R}/commits/sha-fix/x`]: { commit: { committer: { date: "2026-12-02T02:00:00Z" } } } }).fetchImpl });
 	await run({ repo: R, token: "t", now, log, fetchImpl: fakeApi({ ...base, [`GET /repos/${R}/pulls/40`]: pr("fix/x", "someone/fork"),
 		[forkActivity]: [{ activity_type: "force_push", timestamp: "2026-12-02T03:00:00Z" }] }).fetchImpl });
-	await run({ repo: R, token: "t", now, log, dryRun: true, fetchImpl: fakeApi({ ...base, [`GET /repos/${R}/pulls/40`]: pr("fix/x", "someone/fork"),
-		[`GET /repos/${R}/commits/sha-fix/x`]: { commit: { committer: { date: "2027-01-01T00:00:00Z" } } } }).fetchImpl });
+	await run({ repo: R, token: "t", clock: () => now, log, dryRun: true, fetchImpl: fakeApi({ ...base, [`GET /repos/${R}/pulls/40`]: pr("fix/x", "someone/fork"),
+		[`GET /repos/${R}/commits/sha-fix/x`]: { commit: { committer: { date: "2026-12-03T00:00:00Z" } } } }).fetchImpl });
+	// a commit made while this run was going is not "ahead": the clock is read again
+	let t = now.getTime();
+	await run({ repo: R, token: "t", clock: () => new Date((t += 60_000)), log, fetchImpl: fakeApi({ ...base, [`GET /repos/${R}/pulls/40`]: pr("fix/x", "someone/fork"),
+		[`GET /repos/${R}/commits/sha-fix/x`]: { commit: { committer: { date: "2026-12-02T12:01:30Z" } } } }).fetchImpl });
 	assert.deepEqual(lines, ["#3: claimed until 2026-12-03T02:00:00.000Z", "#3: claimed until 2026-12-03T03:00:00.000Z",
-		"#3: would free (lease ended 2026-12-01T06:00:00Z)"]);
+		"#3: would free (lease ended 2026-12-01T06:00:00Z)", "#3: claimed until 2026-12-03T12:01:30.000Z"]);
 });
 
 test("timeline order settles ties: of two claims in one second the later counts, and a release in the same second as the label still ends the old claim", async () => {
@@ -191,6 +196,18 @@ test("when removing the label failed after the notice, the next run removes it w
 		[`DELETE /repos/${R}/issues/1/labels/claimed`]: [] });
 	assert.deepEqual(await run({ repo: R, token: "t", now: at("2026-12-02T02:00:00Z"), fetchImpl: second.fetchImpl, log: quiet }), { freed: [1], live: [], errors: [] });
 	assert.deepEqual(writes(second.calls), [`DELETE /repos/${R}/issues/1/labels/claimed`]);
+});
+
+test("every page of the timeline is read: a renewal on a later page keeps the claim", async () => {
+	const { calls, fetchImpl } = fakeApi({
+		[LIST]: [{ number: 1 }],
+		[`GET /repos/${R}/issues/1/timeline`]: [labeled("2026-12-01T00:00:00Z"), comment("2026-12-01T00:00:01Z", "taken by session a until 2026-12-01T06:00:00Z")],
+		[`GET /repos/${R}/issues/1/timeline page=2`]: [comment("2026-12-02T00:00:00Z", "taken by session a until 2026-12-04T00:00:00Z")],
+	});
+	const r = await run({ repo: R, token: "t", now: at("2026-12-02T12:00:00Z"), fetchImpl, log: quiet, pageSize: 2 });
+	assert.deepEqual(r, { freed: [], live: [1], errors: [] });
+	assert.ok(calls.some((c) => c.key.endsWith("page=2")));
+	assert.deepEqual(writes(calls), []);
 });
 
 test("run in dry-run mode writes nothing", async () => {
