@@ -531,6 +531,26 @@ class GeminiVisionModesTests(unittest.TestCase):
     renamed_items = history_view.flatten_entries([entry_renamed])
     self.assertEqual(history_view._preview_source(renamed_items[0]), renamed_preview.resolve())
 
+    # Case 1c: Stem containing "_layer" with -n 2 variants matches variant 2 to its own preview, not variant 1.
+    v1_svg = self.tmp / "architecture_layers_1.svg"
+    v2_svg = self.tmp / "architecture_layers_2.svg"
+    v1_svg.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    v2_svg.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    v1_prev = _make_png(self.tmp / "architecture_layers_1_preview.png", (32, 32))
+    v2_prev = _make_png(self.tmp / "architecture_layers_2_preview.png", (32, 32))
+    entry_n2 = metadata.build(
+      gen_id="gen-svg-n2",
+      prompt="diagram",
+      alias="gdm:nb3",
+      spec=spec,
+      paths=[v1_svg, v1_prev, v2_svg, v2_prev],
+      n=2,
+      cost_usd=0.08,
+      task="svg_layering",
+    )
+    n2_items = history_view.flatten_entries([entry_n2])
+    self.assertEqual(history_view._preview_source(n2_items[2]), v2_prev.resolve())
+
     # Case 2: Standalone SVG without any raster preview -> returns None instead of passing SVG to Pillow
     svg_only = self.tmp / "vector_only.svg"
     svg_only.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -193,6 +194,10 @@ def _output_paths(entry: dict) -> list[Path]:
   return paths
 
 
+_TRAILING_LAYER_RE = re.compile(r"_layer\d+(?:_out\d+)?$")
+_TRAILING_OUT_RE = re.compile(r"_out\d+$")
+
+
 def _preview_source(item: HistoryImage) -> Path | None:
   """Return a raster path suitable for Pillow/protocol preview, falling back to recorded raster previews for SVG."""
   if not item.path.exists():
@@ -202,10 +207,11 @@ def _preview_source(item: HistoryImage) -> Path | None:
   outputs = _output_paths(item.generation)
   raster_siblings = [p for p in outputs if p.suffix.lower() != ".svg" and p.exists()]
   if raster_siblings:
-    # Match the selected variant stem (stripping trailing _layerN) first, then any recorded _preview*.
-    base_stem = item.path.stem.split("_layer", 1)[0]
+    # Strip only a trailing generated _layerN / _outK suffix (never an unrelated "_layer" inside the user's stem).
+    base_stem = _TRAILING_OUT_RE.sub("", _TRAILING_LAYER_RE.sub("", item.path.stem))
+    exact_prefix = f"{base_stem}_preview"
     for pred in (
-      lambda p: "_preview" in p.stem and p.stem.startswith(base_stem),
+      lambda p: p.stem == exact_prefix or p.stem.startswith(f"{exact_prefix}_"),
       lambda p: "_preview" in p.stem,
       lambda p: True,
     ):
