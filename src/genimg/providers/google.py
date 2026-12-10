@@ -197,6 +197,35 @@ def _write_inline_part(part: Any, target: Path) -> Path:
   return target
 
 
+def _input_paths_set(req: GenerateRequest) -> set[Path]:
+  """Every source path referenced by `req`, resolved, so derived outputs never overwrite an input."""
+  sources: list[Path] = []
+  if req.input:
+    sources.append(req.input)
+  if req.mask:
+    sources.append(req.mask)
+  sources.extend(req.refs)
+  for before, after in req.examples:
+    sources.extend((before, after))
+  return {p.expanduser().resolve(strict=False) for p in sources}
+
+
+def _avoid_input_collision(candidate: Path, reserved: set[Path]) -> Path:
+  """Return `candidate` if it does not collide with any input/already-written path, else add a suffix."""
+  resolved = candidate.expanduser().resolve(strict=False)
+  if resolved not in reserved:
+    reserved.add(resolved)
+    return candidate
+  stem, suffix = candidate.stem, candidate.suffix
+  for k in range(1, 1000):
+    alt = candidate.with_name(f"{stem}_out{k}{suffix}")
+    alt_res = alt.expanduser().resolve(strict=False)
+    if alt_res not in reserved:
+      reserved.add(alt_res)
+      return alt
+  raise RuntimeError(f"could not pick a non-colliding output path for {candidate}")
+
+
 class GeminiImageGen(IImageGen):
   def __init__(self, region: str = "global", project: str | None = None,
                profile: AuthProfile | None = None):
@@ -204,8 +233,8 @@ class GeminiImageGen(IImageGen):
     self.project = project
     self.profile = profile
 
-  def _client(self, region: str | None = None):
-    return get_client(region=region or self.region, project=self.project, profile=self.profile)
+  def _client(self, region: str | None = None, project: str | None = None):
+    return get_client(region=region or self.region, project=project or self.project, profile=self.profile)
 
   def generate(self, req: GenerateRequest) -> GenerateResult:
     """Use template parallelism, or one Gemini call on explicit --mode batch."""
@@ -320,7 +349,7 @@ class GeminiImageGen(IImageGen):
     inputs = ([req.input] if req.input else []) + list(req.refs)
     if not inputs:
       raise RuntimeError("upscale requires at least one input image.")
-    client = self._client(req.region)
+    client = self._client(req.region, req.project)
     vertex = bool(getattr(client, "vertexai", False))
     ep = endpoint_of(client)
     usages: list[Usage | None] = []
@@ -335,7 +364,9 @@ class GeminiImageGen(IImageGen):
       usages.append(usage_from(resp, ep))
       return saved
 
-    final_outs = [self.numbered_path(req.output, j, len(inputs)) for j in range(len(inputs))]
+    reserved = _input_paths_set(req)
+    final_outs = [_avoid_input_collision(self.numbered_path(req.output, j, len(inputs)), reserved)
+                  for j in range(len(inputs))]
     if req.resolution == "8K":
       small_indices = [j for j, p in enumerate(inputs) if needs_two_step_8k_one(p)]
       if small_indices:
@@ -358,7 +389,7 @@ class GeminiImageGen(IImageGen):
   def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path | list[Path], Usage | list[Usage | None] | None]:
     if req.task == "upscale":
       return self._upscale(req)
-    client = self._client(req.region)
+    client = self._client(req.region, req.project)
     vertex = bool(getattr(client, "vertexai", False))
     resp = self._call_with_retry(client, req.model, self._contents(req.prompt, req), self._config(req, vertex=vertex))
     out = self.numbered_path(req.output, i, req.n)
@@ -374,18 +405,26 @@ class GeminiImageGen(IImageGen):
     if not media_parts:
       raise RuntimeError("No image returned. Likely a safety filter — rephrase the prompt.")
 
+    reserved = _input_paths_set(req)
+
     if req.task == "svg_layering":
       svg_parts = [p for p in media_parts if (p.inline_data.mime_type or "").lower() == "image/svg+xml"]
       raster_parts = [p for p in media_parts if p not in svg_parts]
-      preview_out = out.with_name(f"{out.stem}_preview.png")
       saved: list[Path] = []
-      if svg_parts:
-        saved.append(_write_inline_part(svg_parts[0], out.with_suffix(".svg")))
-        if raster_parts:
-          saved.append(_write_inline_part(raster_parts[0], preview_out))
+      if len(svg_parts) == 1:
+        target = _avoid_input_collision(out.with_suffix(".svg"), reserved)
+        saved.append(_write_inline_part(svg_parts[0], target))
+      elif len(svg_parts) > 1:
+        for j, part in enumerate(svg_parts):
+          target = _avoid_input_collision(out.with_name(f"{out.stem}_layer{j}.svg"), reserved)
+          saved.append(_write_inline_part(part, target))
       else:
         print("[genimg/google] warning: SVG part omitted by model; saving composite PNG preview only.")
-        saved.append(_write_inline_part(raster_parts[0], preview_out))
+      for j, part in enumerate(raster_parts):
+        mime = (part.inline_data.mime_type or "").lower()
+        ext = _MIME_EXT.get(mime, ".png")
+        base_prev = out.with_name(f"{out.stem}_preview{ext}" if len(raster_parts) == 1 else f"{out.stem}_preview_{j}{ext}")
+        saved.append(_write_inline_part(part, _avoid_input_collision(base_prev, reserved)))
       return saved, usage
 
     if len(media_parts) == 1:
@@ -396,7 +435,7 @@ class GeminiImageGen(IImageGen):
     for j, part in enumerate(media_parts):
       mime = (part.inline_data.mime_type or "").lower()
       ext = _MIME_EXT.get(mime, out.suffix or ".png")
-      layer_path = out.with_name(f"{out.stem}_layer{j}{ext}")
+      layer_path = _avoid_input_collision(out.with_name(f"{out.stem}_layer{j}{ext}"), reserved)
       paths.append(_write_inline_part(part, layer_path))
     return paths, usage
 
@@ -406,7 +445,7 @@ class GeminiImageGen(IImageGen):
     whole batch, so with req.diverse it can deliberately differentiate the takes.
     Multi-image output is prompt-instructed, i.e. best-effort: partial results are
     kept with a warning rather than discarded."""
-    client = self._client(req.region)
+    client = self._client(req.region, req.project)
     vertex = bool(getattr(client, "vertexai", False))
     header = f"Generate exactly {req.n} separate images"
     if req.diverse:

@@ -207,6 +207,49 @@ class GeminiVisionModesTests(unittest.TestCase):
     self.assertEqual(res.paths, [self.tmp / "diagram_preview.png"])
     self.assertEqual(src.read_bytes(), src_before)
 
+  def test_svg_preview_collision_with_input_and_multi_svg_layers(self) -> None:
+    # Input literally named diagram_preview.png must not be overwritten when output is diagram.svg.
+    src = _make_png(self.tmp / "diagram_preview.png", (64, 64), color=(1, 2, 3))
+    src_before = src.read_bytes()
+    svg1 = b'<svg xmlns="http://www.w3.org/2000/svg"><g id="bg"/></svg>'
+    svg2 = b'<svg xmlns="http://www.w3.org/2000/svg"><text>Top</text></svg>'
+    prev = _png_bytes((64, 64), color=(44, 55, 66))
+    client = _RecordingGeminiClient([_gemini_resp([
+      gtypes.Part.from_bytes(data=svg1, mime_type="image/svg+xml"),
+      gtypes.Part.from_bytes(data=svg2, mime_type="image/svg+xml"),
+      gtypes.Part.from_bytes(data=prev, mime_type="image/png"),
+    ])])
+    out = self.tmp / "diagram.svg"
+    req = GenerateRequest(prompt="layers", output=out, model="gdm:nb3", input=src, task="svg_layering")
+    with patch.object(gp, "get_client", return_value=client):
+      res = generate(req)
+    self.assertEqual(res.paths, [
+      self.tmp / "diagram_layer0.svg",
+      self.tmp / "diagram_layer1.svg",
+      self.tmp / "diagram_preview_out1.png",
+    ])
+    self.assertEqual((self.tmp / "diagram_layer0.svg").read_bytes(), svg1)
+    self.assertEqual((self.tmp / "diagram_layer1.svg").read_bytes(), svg2)
+    self.assertEqual(src.read_bytes(), src_before)
+
+  def test_upscale_forwards_req_project_to_vertex_client(self) -> None:
+    small = _make_png(self.tmp / "u.png", (64, 64))
+    out = self.tmp / "u_4k.png"
+    resp = _gemini_resp([gtypes.Part.from_bytes(data=_png_bytes((64, 64)), mime_type="image/png")],
+                        prompt_tokens=None, out_image=3780)
+    client = _RecordingGeminiClient([resp])
+    captured: dict = {}
+
+    def fake_get_client(*, region=None, project=None, profile=None):
+      captured["region"] = region
+      captured["project"] = project
+      return client
+
+    with patch.object(gp, "get_client", side_effect=fake_get_client):
+      generate(GenerateRequest(prompt="", output=out, model="gdm:nb3",
+                               input=small, resolution="4K", task="upscale", project="proj-b"))
+    self.assertEqual(captured, {"region": "global", "project": "proj-b"})
+
   def test_transparent_omits_image_output_options_on_direct_api(self) -> None:
     from google.genai import models as gmodels
 
