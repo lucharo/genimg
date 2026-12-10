@@ -293,8 +293,10 @@ class Studio:
     return out
 
   def _resolve_example_image(self, ref: str, dest: Path) -> Path:
-    """Resolve a 1-shot example image from a data URL, `/src/<idx>`, or `/gen/<name>` safely."""
+    """Resolve a 1-shot example image from a raster data URL, `/src/<idx>`, or `/gen/<name>` safely."""
     if ref.startswith("data:image/"):
+      if ref.lower().startswith("data:image/svg+xml"):
+        raise ValueError("1-shot example images must be raster PNG/JPEG/WebP/GIF, not SVG.")
       raw = base64.b64decode(ref.split(",", 1)[-1])
       dest.write_bytes(raw)
       return dest
@@ -307,14 +309,18 @@ class Studio:
         raise ValueError(f"unknown source image: {ref}") from None
       if not path.is_file():
         raise ValueError(f"source image missing: {ref}")
+      if path.suffix.lower() not in IMAGE_EXTS:
+        raise ValueError("1-shot example images must be raster PNG/JPEG/WebP/GIF, not SVG.")
       return path
     if route.startswith("/gen/"):
       name = _safe_name(route[len("/gen/"):])
+      if Path(name).suffix.lower() not in IMAGE_EXTS:
+        raise ValueError("1-shot example images must be raster PNG/JPEG/WebP/GIF, not SVG.")
       path = (self.gen_dir / name).resolve()
       if path.parent != self.gen_dir.resolve() or not path.is_file():
         raise ValueError(f"generated image not found: {ref}")
       return path
-    raise ValueError("example image must be a data URL, /src/<idx>, or /gen/<name>")
+    raise ValueError("example image must be a raster data URL, /src/<idx>, or /gen/<name>")
 
   # ---- job lifecycle ----
   def start_job(self, *, image_b64: str | None, prompt: str, model: str,
@@ -1011,7 +1017,7 @@ const BOOT = /*__BOOT__*/;
     const exBtnLabel=exActive?"✓ 1-shot pair active":(S.exampleOpen?"▴ 1-shot pair":"▸ 1-shot pair");
     const exSlot=(side,val)=>{
       const filled=Boolean(val);
-      return `<label class="exslot ${filled?'filled':''}" data-ex-drop="${side}" title="Click to choose or drop an image as ${side}">${filled?`<img src="${esc(val)}"><span style="font-size:10px">${side}</span>`:`<strong>${side}</strong><span>drop or click</span>`}<input type="file" accept="image/*" data-act="exFile" data-side="${side}" style="display:none"></label>`;
+      return `<label class="exslot ${filled?'filled':''}" data-ex-drop="${side}" title="Click to choose or drop a raster image as ${side}">${filled?`<img src="${esc(val)}"><span style="font-size:10px">${side}</span>`:`<strong>${side}</strong><span>drop or click</span>`}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-act="exFile" data-side="${side}" style="display:none"></label>`;
     };
     const exDrawer=S.exampleOpen?`<div class="exdrawer">${exSlot("Before",S.exampleBefore)}<div style="display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;color:var(--sub)"><span>→</span>${(S.exampleBefore||S.exampleAfter)?'<button type="button" class="microbtn" data-act="clearExample">Clear</button>':''}</div>${exSlot("After",S.exampleAfter)}</div>`:"";
     $("promptbox").innerHTML = `
@@ -1028,11 +1034,25 @@ const BOOT = /*__BOOT__*/;
         const url=e.dataTransfer&&(e.dataTransfer.getData("text/plain")||e.dataTransfer.getData("text/uri-list"));
         if(url&&(url.indexOf("data:image/")===0||url.indexOf("/gen/")===0||url.indexOf("/src/")===0)){setExample(side,url);return;}
         const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];
-        if(f&&f.type.startsWith("image/")){const rd=new FileReader();rd.onload=()=>setExample(side,rd.result);rd.readAsDataURL(f);}
+        if(f&&f.type.startsWith("image/")){pickExampleFile(side,f);}
       });
     }
   }
+  function isSvgRef(url){
+    const lower=(url||"").split("?",1)[0].toLowerCase();
+    return lower.endsWith(".svg")||lower.startsWith("data:image/svg+xml");
+  }
+  function pickExampleFile(side,file){
+    if(!file)return;
+    if((file.type||"").toLowerCase()==="image/svg+xml"||/\.svg$/i.test(file.name||"")){
+      toast("1-shot examples must be raster PNG/JPEG/WebP/GIF, not SVG");
+      return;
+    }
+    const rd=new FileReader(); rd.onload=()=>setExample(side,rd.result); rd.readAsDataURL(file);
+  }
   function setExample(side,url){
+    if(!url)return;
+    if(isSvgRef(url)){ toast("1-shot examples must be raster PNG/JPEG/WebP/GIF, not SVG"); return; }
     if(side==="Before")S.exampleBefore=url; else S.exampleAfter=url;
     S.exampleOpen=true; renderPrompt();
     toast("1-shot "+side+" set");
@@ -1122,8 +1142,10 @@ const BOOT = /*__BOOT__*/;
       extras.push(`<a class="microbtn" href="${esc(i.svgUrl)}" download="${esc(i.fileName||'diagram.svg')}" title="Download editable layered SVG">⬇ SVG</a>`);
     }
     if(i.layers&&i.layers.length>1) extras.push(`<button type="button" class="microbtn" data-act="loadLayers" data-id="${esc(i.id)}" title="Load all ${i.layers.length} layers stacked onto canvas">⧉ Load ${i.layers.length} layers</button>`);
-    extras.push(`<button type="button" class="microbtn" data-act="setEx" data-side="Before" data-url="${esc(i.url)}" title="Set as 1-shot Before">B</button>`);
-    extras.push(`<button type="button" class="microbtn" data-act="setEx" data-side="After" data-url="${esc(i.url)}" title="Set as 1-shot After">A</button>`);
+    if(!isSvgRef(i.url)){
+      extras.push(`<button type="button" class="microbtn" data-act="setEx" data-side="Before" data-url="${esc(i.url)}" title="Set as 1-shot Before">B</button>`);
+      extras.push(`<button type="button" class="microbtn" data-act="setEx" data-side="After" data-url="${esc(i.url)}" title="Set as 1-shot After">A</button>`);
+    }
     return `<div class="card job" style="padding:10px"><div style="display:flex;flex-direction:column;gap:8px">${thumb(i)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--sub)">${i.session?'<span style="color:var(--accent)">✓ saved</span>':''}<span style="flex:1;min-width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(i.fileName||"")}</span><span style="white-space:nowrap">${rightMeta(i)}</span>${extras.join("")}${tweakBtn(i,false)}</div></div></div>`;
   }
   function doneGridCard(i){
@@ -1363,14 +1385,16 @@ const BOOT = /*__BOOT__*/;
     const job=S.jobs.find(j=>j.id===jobId);
     if(!job||!job.layers||!job.layers.length)return;
     if(hasContent()&&!confirm(`Replace the canvas with ${job.layers.length} decomposed layers? Your current canvas will be replaced.`))return;
-    S.strokes=[]; S.maskStrokes=[]; S.items=[]; S.selectedId=null;
-    const loaded=[];
-    let pending=job.layers.length;
+    // Stage all layer loads before touching existing canvas state so a broken load loses nothing.
+    const loaded=new Array(job.layers.length);
+    let pending=job.layers.length, failed=false;
     job.layers.forEach((layer,idx)=>{
       const img=new Image();
       img.onload=()=>{
+        if(failed)return;
         loaded[idx]={img,layer};
         if(--pending===0){
+          S.strokes=[]; S.maskStrokes=[]; S.items=[]; S.selectedId=null;
           const first=loaded[0].img;
           let w=first.naturalWidth,h=first.naturalHeight; const sc=Math.min(1,640/Math.max(w,h)); w*=sc; h*=sc;
           const x=-w/2, y=-h/2;
@@ -1382,6 +1406,11 @@ const BOOT = /*__BOOT__*/;
           renderToolbar(); renderLayers(); renderVisionBar(); hideHint(); zoomFit();
           toast("Loaded "+loaded.length+" aligned layers — drag or hide them, then Export PNG");
         }
+      };
+      img.onerror=()=>{
+        if(failed)return;
+        failed=true;
+        toast("Could not load layer "+(idx+1)+" — existing canvas kept");
       };
       img.src=layer.url;
     });
@@ -1453,7 +1482,12 @@ const BOOT = /*__BOOT__*/;
       for(const ms of S.maskStrokes){mctx.lineWidth=ms.size;strokePath(mctx,ms);}
       maskUrl=mc.toDataURL("image/png");
     }
-    return {url:c.toDataURL("image/png"), maskUrl, w:c.width, h:c.height};
+    let hasAlpha=false;
+    if(opts&&opts.transparentBg){
+      const px=ctx.getImageData(0,0,c.width,c.height).data;
+      for(let k=3;k<px.length;k+=4){ if(px[k]<255){ hasAlpha=true; break; } }
+    }
+    return {url:c.toDataURL("image/png"), maskUrl, w:c.width, h:c.height, hasAlpha};
   }
   function exportCanvasPng(){
     let flat=null;
@@ -1469,7 +1503,7 @@ const BOOT = /*__BOOT__*/;
     const opts=overrides?{...overrides}:{};
     const wantMask=Boolean(!opts.upscale&&!opts.svg&&!opts.transparent&&!opts.noMask&&meta.maskEdit&&S.maskStrokes.length);
     let flat=null;
-    try{ flat=flatten({includeMask:wantMask, maxEdge:wantMask?1920:2048, nativeScale:Boolean(opts.upscale), noPad:Boolean(opts.upscale||wantMask||opts.transparent||opts.svg||opts.noPad)}); }
+    try{ flat=flatten({includeMask:wantMask, maxEdge:wantMask?1920:2048, nativeScale:Boolean(opts.upscale), transparentBg:Boolean(opts.upscale), noPad:Boolean(opts.upscale||wantMask||opts.transparent||opts.svg||opts.noPad)}); }
     catch(e){ toast("can't export the canvas (a cross-origin image tainted it)"); return; }
     const prompt=(opts.prompt!=null)?opts.prompt:S.prompt;
     if(!opts.upscale&&!flat&&(!prompt.trim()||prompt===BOOT.defaultPrompt)){
@@ -1493,7 +1527,7 @@ const BOOT = /*__BOOT__*/;
       h:flat?flat.h:1024,
     };
     if(wantMask&&flat&&flat.maskUrl) payload.mask=flat.maskUrl;
-    if(opts.transparent) payload.transparent=true;
+    if(opts.transparent || (opts.upscale&&flat&&flat.hasAlpha&&meta.transparent)) payload.transparent=true;
     if(opts.svg) payload.svg=true;
     if(opts.upscale) payload.upscale=true;
     if(!opts.upscale&&!opts.noExamples&&S.exampleBefore&&S.exampleAfter){
@@ -1579,8 +1613,7 @@ const BOOT = /*__BOOT__*/;
     if(e.target.dataset&&e.target.dataset.act==="custom"){S.customColor=e.target.value;S.color=e.target.value;setTool("pen");}
     else if(e.target.dataset&&e.target.dataset.act==="exFile"){
       const f=e.target.files&&e.target.files[0]; if(!f)return;
-      const side=e.target.dataset.side;
-      const rd=new FileReader(); rd.onload=()=>setExample(side,rd.result); rd.readAsDataURL(f);
+      pickExampleFile(e.target.dataset.side, f);
     }
   });
   document.addEventListener("dragstart",(e)=>{ const t=e.target.closest("[data-drag]"); if(!t)return; const url=t.getAttribute("src")||t.dataset.url; if(url){e.dataTransfer.setData("text/plain",url);e.dataTransfer.effectAllowed="copy";} });

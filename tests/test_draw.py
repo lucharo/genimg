@@ -1014,7 +1014,7 @@ class StudioVisionModesTests(unittest.TestCase):
     self.assertEqual(code, 200, body)
     self.assertTrue(self.studio.start_job.call_args.kwargs["upscale"])
 
-    # SVG file served with image/svg+xml MIME type.
+    # SVG file served with image/svg+xml MIME type, but rejected as a 1-shot example.
     (self.studio.gen_dir / "out.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
     conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=2)
     self.addCleanup(conn.close)
@@ -1022,6 +1022,10 @@ class StudioVisionModesTests(unittest.TestCase):
     r = conn.getresponse()
     self.assertEqual(r.status, 200)
     self.assertEqual(r.getheader("Content-Type"), "image/svg+xml")
+
+    for bad_ex in ("data:image/svg+xml;base64,PHN2Zy8+", "/gen/out.svg"):
+      with self.assertRaises(ValueError):
+        self.studio._resolve_example_image(bad_ex, self.tmp / "ex.png")
 
 
 if __name__ == "__main__":
