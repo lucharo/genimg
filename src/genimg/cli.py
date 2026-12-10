@@ -1,6 +1,7 @@
 """Typer CLI. `genimg PROMPT [opts]` is the default action; subcommands are utilities."""
 from __future__ import annotations
 
+import contextlib
 import difflib
 import os
 import sys
@@ -268,7 +269,8 @@ def _run(
     alias, spec = registry.resolve(resolved)
   except ValueError as e:
     err_console.print(f"[red]unknown model:[/red] {e}\n")
-    _list_models(refresh=False, show_aliases=True)
+    if not json_out:  # the human model table would break the JSON-only stdout
+      _list_models(refresh=False, show_aliases=True)
     raise typer.Exit(1)
 
   provider = providers.get(spec.provider)
@@ -425,7 +427,10 @@ def _run(
     ) as progress:
       label = _progress_label(n, grid, mode)
       progress.add_task(label, total=None)
-      result = run_generate(req, profile=profile, auth_mode=auth)
+      # Providers print diagnostics (a model's text reply, a retry) with print(): under --json
+      # they go to stderr so stdout stays one JSON document.
+      with contextlib.redirect_stdout(sys.stderr) if json_out else contextlib.nullcontext():
+        result = run_generate(req, profile=profile, auth_mode=auth)
   except RuntimeError as e:
     err_console.print(f"[red]error:[/red] {e}")
     raise typer.Exit(2)

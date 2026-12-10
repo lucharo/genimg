@@ -62,6 +62,7 @@ class GenerateJsonTests(unittest.TestCase):
 
       def fake_generate(*args, **kwargs) -> GenerateResult:
         out.write_bytes(b"png")
+        print("[genimg/google] model said: here is your fox")  # providers print diagnostics
         return GenerateResult(paths=[out], model_used="gpt-image-2")
 
       with patch.object(metadata, "META_DIR", root / "metadata"), \
@@ -74,6 +75,16 @@ class GenerateJsonTests(unittest.TestCase):
       "metadata": str(root / "metadata" / "gen-1.json"),
       "billing": "api", "cost_usd": 0.0527, "cost_is_estimate": True, "errors": [],
     })
+    self.assertIn("model said: here is your fox", result.stderr)
+
+  def test_an_unknown_model_prints_nothing_on_stdout(self) -> None:
+    with patch.object(cli, "_list_models") as list_models:
+      result = self._invoke(["a fox", "-m", "nosuch", "--dry-run", "--json"])
+
+    self.assertEqual(result.exit_code, 1, result.output)
+    self.assertEqual(result.stdout, "")
+    self.assertIn("unknown model 'nosuch'", result.stderr)
+    list_models.assert_not_called()
 
   def test_a_rejected_flag_prints_nothing_on_stdout(self) -> None:
     result = self._invoke(["a fox", "-m", "gdm:nb2", "--auth", "azure", "--dry-run", "--json"])
