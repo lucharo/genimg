@@ -31,6 +31,7 @@ from urllib.parse import quote, unquote, urlparse
 
 from . import discovery, metadata, providers, registry
 from .auth import resolve as auth_resolve
+from .paths import tilde
 from .providers.base import ALL_ASPECTS, _res_order
 
 # Extensions we treat as loadable source images.
@@ -280,7 +281,7 @@ class Studio:
       "defaultModel": default,
       "defaultPrompt": DEFAULT_PROMPT,
       "promptStarters": PROMPT_STARTERS,
-      "genDir": str(self.gen_dir).replace(str(Path.home()), "~"),
+      "genDir": tilde(self.gen_dir),
     }
 
   def history_items(self, limit: int = 80) -> list[dict]:

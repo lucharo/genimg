@@ -42,6 +42,7 @@ if sys.argv[1:] == ['login','status']:
   print('Logged in using ChatGPT',file=sys.stderr)
   sys.exit(0)
 assert sys.argv[1]=='exec'
+time.sleep(float(os.environ.get('FAKE_CODEX_START_DELAY','0')))  # a slow process start on a loaded machine
 home=Path(os.environ['CODEX_HOME'])
 thread=str(uuid.uuid4())
 mode=os.environ.get('FAKE_CODEX_MODE','ok')
@@ -52,8 +53,11 @@ if mode=='descendant':
   import subprocess
   child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)'])
   (home/'child.pid').write_text(str(child.pid))
+  (home/'ready').touch()  # after child.pid is closed: a test may start its clock now
   sys.exit(0)
-if mode=='timeout':time.sleep(30)
+if mode=='timeout':
+  (home/'ready').touch()  # after calls.jsonl is closed
+  time.sleep(30)
 if mode=='exit':sys.exit(2)
 if mode=='badthread':thread='../unrelated'
 print(json.dumps({'type':'thread.started','thread_id':thread}))
@@ -129,6 +133,29 @@ def test_cli_subscription_generation_and_edit(fake_codex, tmp_path, edit):
   assert snapshot() == before
 
 
+def _clock_starts_when(ready: Path, monkeypatch) -> None:
+  """Start Codex's time limit once the fake has made `ready`, not when it was spawned.
+
+  Starting a Python process can take seconds on a loaded machine, so a limit of a fraction of a
+  second counted from the spawn could kill the fake before it recorded anything. The fake makes
+  `ready` only after closing the files a test reads, so none is half written. The prompt is
+  written and stdin closed first, since the fake reads stdin before it gets that far.
+  """
+  class ReadyPopen(subprocess.Popen):
+    def communicate(self, input=None, timeout=None):
+      if self.args[1:2] != ["exec"] or self.stdin is None:
+        return super().communicate(input, timeout)
+      self.stdin.write(input or "")
+      self.stdin.close()
+      self.stdin = None
+      deadline = time.monotonic() + 30
+      while not ready.exists() and self.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+      return super().communicate(None, timeout)
+
+  monkeypatch.setattr(codex.subprocess, "Popen", ReadyPopen)
+
+
 @pytest.mark.parametrize("mode,match", [
   ("exit", "generation failed"), ("failed", "generation failed"),
   ("missing", "no unique native PNG"), ("multiple", "no unique native PNG"),
@@ -139,6 +166,9 @@ def test_cli_subscription_generation_and_edit(fake_codex, tmp_path, edit):
 def test_dispatch_fails_without_overwriting_existing_output(fake_codex, tmp_path, monkeypatch, mode, match):
   monkeypatch.setenv("FAKE_CODEX_MODE", mode)
   monkeypatch.setattr(codex, "TIMEOUT_SECONDS", 0.15 if mode == "timeout" else 5)
+  if mode == "timeout":
+    monkeypatch.setenv("FAKE_CODEX_START_DELAY", "0.5")  # longer than the limit: only the readiness gate passes
+    _clock_starts_when(fake_codex / "ready", monkeypatch)
   out = tmp_path / "keep.png"
   out.write_bytes(b"keep existing output")
   with pytest.raises(RuntimeError, match=match):
@@ -160,6 +190,8 @@ def test_variants_keep_prompts_and_numbered_outputs(fake_codex, tmp_path):
 def test_timeout_kills_descendant_after_parent_exits(fake_codex, tmp_path, monkeypatch):
   monkeypatch.setenv("FAKE_CODEX_MODE", "descendant")
   monkeypatch.setattr(codex, "TIMEOUT_SECONDS", 0.2)
+  monkeypatch.setenv("FAKE_CODEX_START_DELAY", "0.5")  # longer than the limit: only the readiness gate passes
+  _clock_starts_when(fake_codex / "ready", monkeypatch)
   try:
     with pytest.raises(RuntimeError, match="timed out"):
       generate(GenerateRequest(prompt="circle", model="codex:image", output=tmp_path / "out.png"))
