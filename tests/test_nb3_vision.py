@@ -554,6 +554,23 @@ class GeminiVisionModesTests(unittest.TestCase):
     v2_prev.unlink()
     self.assertIsNone(history_view._preview_source(n2_items[2]))
 
+    # Case 1d: User-named diagram_layer0.svg with literal companion diagram_layer0_preview.png still matches.
+    lit_svg = self.tmp / "custom_layer0.svg"
+    lit_svg.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    lit_prev = _make_png(self.tmp / "custom_layer0_preview.png", (32, 32))
+    entry_lit = metadata.build(
+      gen_id="gen-svg-lit",
+      prompt="diagram",
+      alias="gdm:nb3",
+      spec=spec,
+      paths=[lit_svg, lit_prev],
+      n=1,
+      cost_usd=0.04,
+      task="svg_layering",
+    )
+    lit_items = history_view.flatten_entries([entry_lit])
+    self.assertEqual(history_view._preview_source(lit_items[0]), lit_prev.resolve())
+
     # Case 2: Standalone SVG without any raster preview -> returns None instead of passing SVG to Pillow
     svg_only = self.tmp / "vector_only.svg"
     svg_only.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
