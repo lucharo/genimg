@@ -958,6 +958,20 @@ class StudioVisionModesTests(unittest.TestCase):
     self.assertEqual(st["resultUrl"], "/gen/draw_s1_preview.png?t=2000")
     self.assertEqual(st["svgUrl"], "/gen/draw_s1.svg?t=2000")
 
+    # Multi-SVG layers + JPEG preview without single job.out
+    svg_multi = self.studio.gen_dir / "draw_s2.svg"
+    (self.studio.gen_dir / "draw_s2_layer1.svg").write_text("<svg/>")
+    (self.studio.gen_dir / "draw_s2_layer0.svg").write_text("<svg/>")
+    (self.studio.gen_dir / "draw_s2_preview.jpg").write_bytes(b"jpg")
+    with patch.object(draw.time, "time", return_value=2002.0):
+      self.studio.jobs["s2"] = draw._Job("s2", "gdm:nb3", proc, svg_multi, log, kind="svg")
+      st2 = self.studio.status("s2")
+    self.assertEqual(st2["status"], "done")
+    self.assertEqual(st2["resultUrl"], "/gen/draw_s2_preview.jpg?t=2002")
+    self.assertEqual(st2["svgUrl"], "/gen/draw_s2_layer0.svg?t=2002")
+    self.assertEqual([x["fileName"] for x in st2["svgFiles"]],
+                     ["draw_s2_layer0.svg", "draw_s2_layer1.svg"])
+
     # Multi-layer outputs (_layer0, _layer1, _layer2)
     base_out = self.studio.gen_dir / "draw_l1.png"
     for idx in (2, 0, 1):

@@ -403,18 +403,23 @@ class Studio:
     ts = int(time.time())
     if rc == 0:
       if job.out.suffix.lower() == ".svg":
-        svg_ok = job.out.exists()
-        preview = job.out.with_name(f"{job.out.stem}_preview.png")
-        if svg_ok or preview.exists():
-          res_file = preview if preview.exists() else job.out
-          payload = {
+        svg_files = ([job.out] if job.out.exists() else sorted(
+          (p for p in self.gen_dir.glob(f"{job.out.stem}_layer*.svg") if p.is_file()),
+          key=lambda p: int(m.group(1)) if (m := _LAYER_NUM_RE.search(p.name)) else 999,
+        ))
+        previews = sorted(p for p in self.gen_dir.glob(f"{job.out.stem}_preview*.*") if p.is_file())
+        if svg_files or previews:
+          res_file = previews[0] if previews else svg_files[0]
+          payload: dict = {
             "status": "done",
             "elapsed": elapsed,
             "resultUrl": f"/gen/{res_file.name}?t={ts}",
-            "fileName": job.out.name if svg_ok else preview.name,
+            "fileName": svg_files[0].name if svg_files else previews[0].name,
           }
-          if svg_ok:
-            payload["svgUrl"] = f"/gen/{job.out.name}?t={ts}"
+          if svg_files:
+            payload["svgUrl"] = f"/gen/{svg_files[0].name}?t={ts}"
+            if len(svg_files) > 1:
+              payload["svgFiles"] = [{"url": f"/gen/{p.name}?t={ts}", "fileName": p.name} for p in svg_files]
           return payload
       elif job.out.exists():
         return {
@@ -969,7 +974,7 @@ const BOOT = /*__BOOT__*/;
   }
   function renderLayers(){
     const bar=$("layerbar"); if(!bar)return;
-    if(S.items.length<2){ bar.hidden=true; bar.innerHTML=""; return; }
+    if(S.items.length<2 && !S.items.some(it=>it.hidden)){ bar.hidden=true; bar.innerHTML=""; return; }
     bar.hidden=false;
     bar.className="layerbar";
     const chips=S.items.map((it,i)=>{
@@ -977,12 +982,12 @@ const BOOT = /*__BOOT__*/;
       const cls=`layerchip ${S.selectedId===it.id?'sel':''} ${it.hidden?'off':''}`;
       return `<span class="${cls}" data-act="selectLayer" data-id="${it.id}"><button type="button" class="icon" style="width:16px;height:16px;font-size:11px" data-act="toggleLayer" data-id="${it.id}" title="${it.hidden?'Show layer':'Hide layer'}">${it.hidden?'○':'●'}</button><span>${esc(label)}</span></span>`;
     }).join("");
-    bar.innerHTML=`<span style="font-size:10px;color:var(--sub);text-transform:uppercase;letter-spacing:.6px;font-weight:600">Layers</span>${chips}<span style="flex:1"></span><button type="button" class="microbtn" data-act="exportCanvas" title="Download recomposed canvas as PNG ($0)">⬇ Export PNG</button>`;
+    bar.innerHTML=`<span style="font-size:10px;color:var(--sub);text-transform:uppercase;letter-spacing:.6px;font-weight:600">Layers</span>${chips}<span style="flex:1"></span><button type="button" class="microbtn" data-act="exportCanvas" ${hasVisibleContent()?'':'disabled'} title="Download recomposed canvas as PNG ($0)">⬇ Export PNG</button>`;
   }
   function renderVisionBar(){
     const bar=$("visionbar"); if(!bar)return;
     const meta=MM[S.model]||{};
-    const hasImg=hasContent();
+    const hasImg=hasVisibleContent();
     const btns=[];
     if(meta.transparent) btns.push(`<button type="button" class="vbtn" data-act="visionCutout" ${hasImg?'':'disabled'} title="Lift subject onto transparent RGBA PNG (--transparent)">Cutout RGBA</button>`);
     if(meta.transparent) btns.push(`<button type="button" class="vbtn" data-act="visionLayers" ${hasImg?'':'disabled'} title="Decompose scene into inpainted background + transparent RGBA layers">Split Layers</button>`);
@@ -1079,8 +1084,20 @@ const BOOT = /*__BOOT__*/;
   // history. Disk already holds completed session outputs, so drop done jobs to dedup.
   function trayItems(){
     const jobs=S.jobs.slice().sort((a,b)=>b.createdAt-a.createdAt);
-    if(S.trayScope==="session")
-      return jobs.map(j=>({status:j.status,id:j.id,url:j.resultUrl,fileName:j.fileName,model:j.model,elapsed:j.elapsed,error:j.error,svgUrl:j.svgUrl,layers:j.layers,session:true}));
+    if(S.trayScope==="session"){
+      const out=[];
+      for(const j of jobs){
+        if(j.status==="done"&&j.layers&&j.layers.length>1){
+          j.layers.forEach((lf,idx)=>out.push({
+            status:j.status,id:j.id,url:lf.url,fileName:lf.fileName,model:j.model,elapsed:j.elapsed,error:j.error,
+            layers:idx===0?j.layers:null,session:true,
+          }));
+        } else {
+          out.push({status:j.status,id:j.id,url:j.resultUrl,fileName:j.fileName,model:j.model,elapsed:j.elapsed,error:j.error,svgUrl:j.svgUrl,svgFiles:j.svgFiles,layers:j.layers,session:true});
+        }
+      }
+      return out;
+    }
     const live=jobs.filter(j=>j.status!=="done").map(j=>({status:j.status,id:j.id,model:j.model,elapsed:j.elapsed,error:j.error,session:true}));
     const hist=(S.historyItems||[]).map(h=>({status:"done",url:h.url,fileName:h.name,model:h.model,time:h.time,session:false}));
     return live.concat(hist);
@@ -1099,7 +1116,11 @@ const BOOT = /*__BOOT__*/;
   function tweakBtn(i,compact){ return `<button data-act="tweak" data-url="${esc(i.url)}" title="Put on canvas to annotate" style="background:var(--btn);border:1px solid var(--btnb);color:var(--text);${compact?'width:22px;height:20px;padding:0':'padding:4px 12px'};font-size:11px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0">✎${compact?'':' Tweak'}</button>`; }
   function doneListCard(i){
     const extras=[];
-    if(i.svgUrl) extras.push(`<a class="microbtn" href="${esc(i.svgUrl)}" download="${esc(i.fileName||'diagram.svg')}" title="Download editable layered SVG">⬇ SVG</a>`);
+    if(i.svgFiles&&i.svgFiles.length>1){
+      i.svgFiles.forEach((sf,idx)=>extras.push(`<a class="microbtn" href="${esc(sf.url)}" download="${esc(sf.fileName)}" title="Download SVG layer ${idx}">⬇ SVG ${idx+1}</a>`));
+    } else if(i.svgUrl){
+      extras.push(`<a class="microbtn" href="${esc(i.svgUrl)}" download="${esc(i.fileName||'diagram.svg')}" title="Download editable layered SVG">⬇ SVG</a>`);
+    }
     if(i.layers&&i.layers.length>1) extras.push(`<button type="button" class="microbtn" data-act="loadLayers" data-id="${esc(i.id)}" title="Load all ${i.layers.length} layers stacked onto canvas">⧉ Load ${i.layers.length} layers</button>`);
     extras.push(`<button type="button" class="microbtn" data-act="setEx" data-side="Before" data-url="${esc(i.url)}" title="Set as 1-shot Before">B</button>`);
     extras.push(`<button type="button" class="microbtn" data-act="setEx" data-side="After" data-url="${esc(i.url)}" title="Set as 1-shot After">A</button>`);
@@ -1374,7 +1395,8 @@ const BOOT = /*__BOOT__*/;
     const files=(e.dataTransfer&&e.dataTransfer.files)?Array.from(e.dataTransfer.files):[];
     files.filter(f=>f.type.startsWith("image/")).forEach((f,i)=>{const rd=new FileReader();rd.onload=()=>addImage(rd.result,at?[at[0]+i*40,at[1]+i*40]:null,false,{name:f.name});rd.readAsDataURL(f);});
   }
-  function hasContent(){ return S.items.some(it=>!it.hidden)||S.strokes.length>0; }
+  function hasContent(){ return S.items.length>0||S.strokes.length>0||S.maskStrokes.length>0; }
+  function hasVisibleContent(){ return S.items.some(it=>!it.hidden)||S.strokes.length>0; }
   function loadSource(idx){
     const name=(BOOT.sources[idx]||{}).name||"this image";
     if(hasContent()&&!confirm(`Replace the canvas with ${name}? Your drawing will be lost.`))return;
@@ -1400,9 +1422,21 @@ const BOOT = /*__BOOT__*/;
     const x1=b[0]-pad, y1=b[1]-pad;
     const bw=Math.max(1,(b[2]-b[0])+pad*2), bh=Math.max(1,(b[3]-b[1])+pad*2);
     const maxEdge=(opts&&opts.maxEdge)||2048;
-    const scale=Math.min(maxEdge,Math.max(bw,bh)*2)/Math.max(bw,bh);
+    let scale=Math.min(maxEdge,Math.max(bw,bh)*2)/Math.max(bw,bh);
+    if(opts&&opts.nativeScale){
+      // Preserve full source pixel resolution (e.g. for direct upscale or offline PNG export)
+      // instead of shrinking 2K/4K sources to 1280px before upscaling.
+      let want=scale;
+      for(const it of S.items){
+        if(it.hidden)continue;
+        const img=IMGS[it.id];
+        if(img&&it.w>0&&it.h>0) want=Math.max(want, img.naturalWidth/it.w, img.naturalHeight/it.h);
+      }
+      scale=Math.min(want, (opts.nativeMaxEdge||8192)/Math.max(bw,bh));
+    }
     const c=document.createElement("canvas"); c.width=Math.max(1,Math.round(bw*scale)); c.height=Math.max(1,Math.round(bh*scale));
-    const ctx=c.getContext("2d"); ctx.fillStyle="#fff"; ctx.fillRect(0,0,c.width,c.height);
+    const ctx=c.getContext("2d");
+    if(!(opts&&opts.transparentBg)){ ctx.fillStyle="#fff"; ctx.fillRect(0,0,c.width,c.height); }
     ctx.setTransform(scale,0,0,scale,-x1*scale,-y1*scale);
     for(const it of S.items){if(it.hidden)continue;const img=IMGS[it.id]; if(img)ctx.drawImage(img,it.x,it.y,it.w,it.h);}
     const o=document.createElement("canvas"); o.width=c.width; o.height=c.height;
@@ -1423,19 +1457,19 @@ const BOOT = /*__BOOT__*/;
   }
   function exportCanvasPng(){
     let flat=null;
-    try{ flat=flatten({noPad:S.items.length>0&&S.strokes.length===0}); }
+    try{ flat=flatten({noPad:S.items.length>0&&S.strokes.length===0, transparentBg:true, nativeScale:true}); }
     catch(e){ toast("can't export canvas"); return; }
-    if(!flat){ toast("nothing on canvas to export"); return; }
+    if(!flat){ toast("nothing visible on canvas to export"); return; }
     const a=document.createElement("a"); a.href=flat.url; a.download="genimg-canvas.png"; a.click();
     toast("Downloaded recomposed PNG ($0)");
   }
   async function generate(overrides){
     const meta=MM[S.model]||{};
     if(!meta.enabled){toast("Selected model is unavailable");return;}
-    const opts=overrides||{};
+    const opts=overrides?{...overrides}:{};
     const wantMask=Boolean(!opts.upscale&&!opts.svg&&!opts.transparent&&!opts.noMask&&meta.maskEdit&&S.maskStrokes.length);
     let flat=null;
-    try{ flat=flatten({includeMask:wantMask, maxEdge:wantMask?1920:2048, noPad:Boolean(opts.upscale||wantMask||opts.transparent||opts.svg||opts.noPad)}); }
+    try{ flat=flatten({includeMask:wantMask, maxEdge:wantMask?1920:2048, nativeScale:Boolean(opts.upscale), noPad:Boolean(opts.upscale||wantMask||opts.transparent||opts.svg||opts.noPad)}); }
     catch(e){ toast("can't export the canvas (a cross-origin image tainted it)"); return; }
     const prompt=(opts.prompt!=null)?opts.prompt:S.prompt;
     if(!opts.upscale&&!flat&&(!prompt.trim()||prompt===BOOT.defaultPrompt)){
@@ -1443,7 +1477,7 @@ const BOOT = /*__BOOT__*/;
       requestAnimationFrame(()=>$("promptta")?.focus());
       toast("Describe the first image to generate"); return;
     }
-    if((S.exampleBefore&&!S.exampleAfter)||(!S.exampleBefore&&S.exampleAfter)){
+    if(!opts.upscale&&!opts.noExamples&&((S.exampleBefore&&!S.exampleAfter)||(!S.exampleBefore&&S.exampleAfter))){
       S.exampleOpen=true; renderPrompt();
       toast("1-shot pair needs both Before and After images"); return;
     }
@@ -1468,12 +1502,12 @@ const BOOT = /*__BOOT__*/;
     }
     try{
       const d=await apiJson("/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
-      S.jobs.push({id:d.job_id,model:S.model,status:"queued",createdAt:Date.now()});
+      S.jobs.push({id:d.job_id,model:S.model,overrides:opts,status:"queued",createdAt:Date.now()});
       if(S.trayCollapsed){S.trayCollapsed=false;renderGrid();}
       renderTray();
-    }catch(err){ S.jobs.push({id:"e"+(++_jid),model:S.model,status:"error",error:err.message||String(err),createdAt:Date.now()}); renderTray(); }
+    }catch(err){ S.jobs.push({id:"e"+(++_jid),model:S.model,overrides:opts,status:"error",error:err.message||String(err),createdAt:Date.now()}); renderTray(); }
   }
-  function retry(jid){ const j=S.jobs.find(x=>x.id===jid); const m=j?j.model:S.model; S.model=m; renderTopbar(); renderCost(); generate(); }
+  function retry(jid){ const j=S.jobs.find(x=>x.id===jid); const m=j?j.model:S.model; S.model=m; renderTopbar(); renderCost(); generate(j&&j.overrides); }
 
   // ---------- poll loop ----------
   setInterval(async ()=>{
@@ -1484,7 +1518,7 @@ const BOOT = /*__BOOT__*/;
       try{
         const s=await apiJson("/status/"+j.id); j.pollFailures=0;
         if(s.status==="running"){ if(j.status!=="running")dirty=true; j.status="running"; j.elapsed=s.elapsed; }
-        else if(s.status==="done"){ j.status="done"; j.elapsed=s.elapsed; j.resultUrl=s.resultUrl; j.fileName=s.fileName; j.svgUrl=s.svgUrl||null; j.layers=s.layers||null; dirty=true; toast("Saved → ~/.genimg/generations/"+s.fileName); }
+        else if(s.status==="done"){ j.status="done"; j.elapsed=s.elapsed; j.resultUrl=s.resultUrl; j.fileName=s.fileName; j.svgUrl=s.svgUrl||null; j.svgFiles=s.svgFiles||null; j.layers=s.layers||null; dirty=true; toast("Saved → ~/.genimg/generations/"+s.fileName); }
         else if(s.status==="error"){ j.status="error"; j.error=s.error; dirty=true; }
         else if(s.status==="unknown"){ j.status="error"; j.error="job lost"; dirty=true; }
       }catch(e){
