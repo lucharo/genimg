@@ -37,11 +37,17 @@ genimg = "genimg.cli:app"
 
 [dependency-groups]
 dev = [
+    "playwright>=1.65.3",
     "pytest>=8",
     "ruff>=0.6",
 ]
 docs = [
     "zensical>=0.0.62",
+]
+
+[tool.pytest.ini_options]
+markers = [
+  "browser: drives the Draw Studio page in headless Chromium (Playwright); skips without a browser",
 ]
 
 [tool.ruff]
