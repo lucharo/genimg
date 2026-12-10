@@ -97,6 +97,48 @@ class GenerateResult(BaseModel):
   indices: list[int] | None = None
 
 
+def input_paths_set(req: GenerateRequest) -> set[Path]:
+  """Every resolved input/reference/example/mask path that an output must never overwrite."""
+  paths: list[Path] = []
+  if req.input:
+    paths.append(req.input)
+  if req.mask:
+    paths.append(req.mask)
+  paths.extend(req.refs)
+  for before, after in req.examples:
+    paths.extend((before, after))
+  return {p.expanduser().resolve(strict=False) for p in paths}
+
+
+def _path_collides(candidate: Path, reserved: set[Path]) -> bool:
+  resolved = candidate.expanduser().resolve(strict=False)
+  if resolved in reserved:
+    return True
+  if candidate.exists():
+    for existing in reserved:
+      if existing.exists():
+        try:
+          if candidate.samefile(existing):
+            return True
+        except OSError:
+          pass
+  return False
+
+
+def avoid_input_collision(candidate: Path, reserved: set[Path]) -> Path:
+  """Return `candidate` if it does not collide with any path in `reserved`, else add `_outK`."""
+  if not _path_collides(candidate, reserved):
+    reserved.add(candidate.expanduser().resolve(strict=False))
+    return candidate
+  stem, suffix = candidate.stem, candidate.suffix
+  for k in range(1, 1000):
+    alt = candidate.with_name(f"{stem}_out{k}{suffix}")
+    if not _path_collides(alt, reserved):
+      reserved.add(alt.expanduser().resolve(strict=False))
+      return alt
+  raise RuntimeError(f"could not pick a non-colliding output path for {candidate}")
+
+
 class ProbeResult(BaseModel):
   model: str
   status: Literal["listed", "ready", "missing", "working", "404", "403", "auth", "error"]
@@ -185,3 +227,14 @@ class IImageGen(ABC):
     if n == 1:
       return out
     return out.with_name(f"{out.stem}_{i + 1}{out.suffix}")
+
+  @classmethod
+  def safe_numbered_paths(cls, req: GenerateRequest) -> list[Path]:
+    """Deterministically resolve all `req.n` output paths so none overwrite any input/example/mask."""
+    reserved = input_paths_set(req)
+    return [avoid_input_collision(cls.numbered_path(req.output, k, req.n), reserved) for k in range(req.n)]
+
+  @classmethod
+  def safe_output_path(cls, req: GenerateRequest, i: int) -> Path:
+    """Thread-safe destination for variant `i` (pre-checks all slots against all input/example paths)."""
+    return cls.safe_numbered_paths(req)[i]

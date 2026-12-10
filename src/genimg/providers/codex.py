@@ -187,7 +187,7 @@ class CodexImageGen(IImageGen):
         img.load()
     except (OSError, ValueError, SyntaxError) as e:
       raise RuntimeError("Codex produced an invalid PNG; output was not saved.") from e
-    out = self.numbered_path(req.output, i, req.n)
+    out = self.safe_output_path(req, i)
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, out)
     return out

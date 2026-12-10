@@ -16,7 +16,15 @@ from PIL import Image, ImageOps
 from ..auth import google as auth_google
 from ..auth.base import AuthProfile
 from ..auth.google import get_client
-from ..interfaces import GenerateRequest, GenerateResult, IImageGen, ProbeResult, Usage
+from ..interfaces import (
+  GenerateRequest,
+  GenerateResult,
+  IImageGen,
+  ProbeResult,
+  Usage,
+  avoid_input_collision,
+  input_paths_set,
+)
 from .base import ALL_ASPECTS, Capabilities, Provider, parse_custom_size, usd_for_usage
 from .listing import error_results, listed_model_ids, results_from_model_ids
 
@@ -213,48 +221,6 @@ def _write_inline_part(part: Any, target: Path) -> Path:
   return target
 
 
-def _input_paths_set(req: GenerateRequest) -> set[Path]:
-  """Every source path referenced by `req`, resolved, so derived outputs never overwrite an input."""
-  sources: list[Path] = []
-  if req.input:
-    sources.append(req.input)
-  if req.mask:
-    sources.append(req.mask)
-  sources.extend(req.refs)
-  for before, after in req.examples:
-    sources.extend((before, after))
-  return {p.expanduser().resolve(strict=False) for p in sources}
-
-
-def _collides(candidate: Path, reserved: set[Path]) -> bool:
-  resolved = candidate.expanduser().resolve(strict=False)
-  if resolved in reserved:
-    return True
-  if candidate.exists():
-    for existing in reserved:
-      if existing.exists():
-        try:
-          if candidate.samefile(existing):
-            return True
-        except OSError:
-          pass
-  return False
-
-
-def _avoid_input_collision(candidate: Path, reserved: set[Path]) -> Path:
-  """Return `candidate` if it does not collide with any input/already-written path, else add a suffix."""
-  if not _collides(candidate, reserved):
-    reserved.add(candidate.expanduser().resolve(strict=False))
-    return candidate
-  stem, suffix = candidate.stem, candidate.suffix
-  for k in range(1, 1000):
-    alt = candidate.with_name(f"{stem}_out{k}{suffix}")
-    if not _collides(alt, reserved):
-      reserved.add(alt.expanduser().resolve(strict=False))
-      return alt
-  raise RuntimeError(f"could not pick a non-colliding output path for {candidate}")
-
-
 class GeminiImageGen(IImageGen):
   def __init__(self, region: str = "global", project: str | None = None,
                profile: AuthProfile | None = None):
@@ -391,8 +357,8 @@ class GeminiImageGen(IImageGen):
       usages.append(usage_from(resp, ep))
       return media
 
-    reserved = _input_paths_set(req)
-    final_outs = [_avoid_input_collision(self.numbered_path(req.output, j, len(inputs)), reserved)
+    reserved = input_paths_set(req)
+    final_outs = [avoid_input_collision(self.numbered_path(req.output, j, len(inputs)), reserved)
                   for j in range(len(inputs))]
     step_parts = [_image_part_from_path(p) for p in inputs]
     if req.resolution == "8K":
@@ -435,18 +401,18 @@ class GeminiImageGen(IImageGen):
     if not media_parts:
       raise RuntimeError("No image returned. Likely a safety filter — rephrase the prompt.")
 
-    reserved = _input_paths_set(req)
+    reserved = input_paths_set(req)
 
     if req.task == "svg_layering":
       svg_parts = [p for p in media_parts if (p.inline_data.mime_type or "").lower() == "image/svg+xml"]
       raster_parts = [p for p in media_parts if p not in svg_parts]
       saved: list[Path] = []
       if len(svg_parts) == 1:
-        target = _avoid_input_collision(out.with_suffix(".svg"), reserved)
+        target = avoid_input_collision(out.with_suffix(".svg"), reserved)
         saved.append(_write_inline_part(svg_parts[0], target))
       elif len(svg_parts) > 1:
         for j, part in enumerate(svg_parts):
-          target = _avoid_input_collision(out.with_name(f"{out.stem}_layer{j}.svg"), reserved)
+          target = avoid_input_collision(out.with_name(f"{out.stem}_layer{j}.svg"), reserved)
           saved.append(_write_inline_part(part, target))
       else:
         print("[genimg/google] warning: SVG part omitted by model; saving composite PNG preview only.")
@@ -454,18 +420,18 @@ class GeminiImageGen(IImageGen):
         mime = (part.inline_data.mime_type or "").lower()
         ext = _MIME_EXT.get(mime, ".png")
         base_prev = out.with_name(f"{out.stem}_preview{ext}" if len(raster_parts) == 1 else f"{out.stem}_preview_{j}{ext}")
-        saved.append(_write_inline_part(part, _avoid_input_collision(base_prev, reserved)))
+        saved.append(_write_inline_part(part, avoid_input_collision(base_prev, reserved)))
       return saved, usage
 
     if len(media_parts) == 1:
-      return _write_inline_part(media_parts[0], _avoid_input_collision(out, reserved)), usage
+      return _write_inline_part(media_parts[0], self.safe_output_path(req, i)), usage
 
     # Multi-layer output (e.g. background + transparent foreground layers in one call).
     paths: list[Path] = []
     for j, part in enumerate(media_parts):
       mime = (part.inline_data.mime_type or "").lower()
       ext = _MIME_EXT.get(mime, out.suffix or ".png")
-      layer_path = _avoid_input_collision(out.with_name(f"{out.stem}_layer{j}{ext}"), reserved)
+      layer_path = avoid_input_collision(out.with_name(f"{out.stem}_layer{j}{ext}"), reserved)
       paths.append(_write_inline_part(part, layer_path))
     return paths, usage
 
@@ -483,12 +449,11 @@ class GeminiImageGen(IImageGen):
                  "composition, palette, and mood; no two alike")
     resp = self._call_with_retry(client, req.model, self._contents(f"{header}: {req.prompt}", req),
                                  self._config(req, vertex=vertex))
-    reserved = _input_paths_set(req)
+    outs = self.safe_numbered_paths(req)
     paths: list[Path] = []
     for part in resp.parts:
       if part.inline_data is not None and len(paths) < req.n:
-        out = _avoid_input_collision(self.numbered_path(req.output, len(paths), req.n), reserved)
-        paths.append(_write_inline_part(part, out))
+        paths.append(_write_inline_part(part, outs[len(paths)]))
     if not paths:
       raise RuntimeError("No image returned. Likely a safety filter — rephrase the prompt.")
     if len(paths) < req.n:

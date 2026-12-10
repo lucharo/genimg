@@ -292,8 +292,8 @@ class OpenAIImageGen(IImageGen):
       raise RuntimeError(f"OpenAI API error {e.status_code}: {str(e)[:200]}") from e
 
   def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
+    out = self.safe_output_path(req, i)
     resp = self._request(req)
-    out = self.numbered_path(req.output, i, req.n)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(base64.b64decode(resp.data[0].b64_json))
     return out, usage_from(resp)

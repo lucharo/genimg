@@ -455,12 +455,23 @@ class GeminiVisionModesTests(unittest.TestCase):
     self.assertIn(self.tmp / "image_1_out1.png", res.paths)
 
     # Case-insensitive filesystem identity check via samefile().
+    from genimg.interfaces import IImageGen, avoid_input_collision
+
     upper = _make_png(self.tmp / "Photo_preview.PNG", (32, 32), color=(4, 5, 6))
     reserved = {upper.resolve()}
     lower = self.tmp / "Photo_preview.png"
-    picked = gp._avoid_input_collision(lower, reserved)
+    picked = avoid_input_collision(lower, reserved)
     if lower.exists() and lower.samefile(upper):
       self.assertEqual(picked.name, "Photo_preview_out1.png")
+
+    # OpenAI & Codex shared safe_numbered_paths never overwrite example before/after files.
+    ex_before = _make_png(self.tmp / "before.png", (32, 32), color=(1, 1, 1))
+    ex_after = _make_png(self.tmp / "result_1.png", (32, 32), color=(2, 2, 2))
+    ex_req = GenerateRequest(prompt="style", output=self.tmp / "result.png", model="gpt-image-2",
+                             n=2, examples=[(ex_before, ex_after)])
+    safe = IImageGen.safe_numbered_paths(ex_req)
+    self.assertEqual(safe[0].name, "result_1_out1.png")
+    self.assertEqual(safe[1].name, "result_2.png")
 
   def test_draw_studio_status_recognizes_multilayer_outputs(self) -> None:
     from unittest.mock import MagicMock
