@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["matplotlib>=3.9"]
 # ///
-"""Draw the speed chart on docs/guide/local-models.md.
+"""Draw the speed chart on docs/guide/local-and-self-hosted-models.md.
 
     uv run scripts/local_models_chart.py
 

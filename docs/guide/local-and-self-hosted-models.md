@@ -1,4 +1,4 @@
-# Running image models yourself
+# Local and self-hosted image models
 
 - **Hosted APIs are the practical choice** for almost everyone: a few cents and ~10 seconds per image,
   with no GPU to rent or gigabytes of weights to manage.
@@ -6,6 +6,14 @@
   MacBook, a current open-weight model takes over three minutes per 1024×1024 image.
 - **With a big GPU it works well.** On an H100 80 GB GPU (your own or rented from a GPU cloud),
   an open-weight model serves images in 3–8 seconds.
+
+If you already run speech-to-text locally on a laptop, it is natural to wonder whether image
+generation is in the same place. It isn't yet — mostly because of model size and how diffusion
+works. Open-weight transcription models are compact
+([Whisper large-v3](https://huggingface.co/openai/whisper-large-v3) has about 1.55B parameters and
+[Parakeet TDT 0.6B](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) has 0.6B), whereas a current
+image model like Ideogram 4.6 dev pairs a 9.25B-parameter transformer with an 8B text encoder and
+runs that transformer 12 times to build a single image.
 
 !!! question "Does `llama.cpp` support image models?"
 
