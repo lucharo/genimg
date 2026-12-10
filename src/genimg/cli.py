@@ -32,6 +32,7 @@ from . import setup as setup_module
 from .auth import resolve as auth_resolve
 from .generate import generate as run_generate
 from .interfaces import GenerateRequest, IImageGen, ThinkingLevel
+from .paths import tilde
 
 _PIPED_WIDTH = 200
 
@@ -792,7 +793,7 @@ def _show_history(limit: int, summary: bool, json_out: bool = False) -> None:
     paths = e.get("outputs", [])
     first = paths[0] if paths else None
     out = first.get("path", "?") if isinstance(first, dict) else first or "?"
-    out_short = out.replace(str(Path.home()), "~")
+    out_short = tilde(out)
     prompt = e.get("prompt", "")
     prompt_short = prompt[:100] + ("…" if len(prompt) > 100 else "")
     alias = e.get("alias", "?")
@@ -1067,9 +1068,7 @@ def _compatible_size_defaults(
 
 
 def _short_path(p: Path) -> str:
-  s = str(p)
-  home = str(Path.home())
-  return s.replace(home, "~", 1) if s.startswith(home) else s
+  return tilde(p)
 
 
 def _planned_output_paths(out_path: Path, n: int) -> list[Path]:
