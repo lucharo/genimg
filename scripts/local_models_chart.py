@@ -163,7 +163,7 @@ def draw(theme: str) -> Path:
   ax.tick_params(axis="y", colors=t["ink"], length=0, pad=8)
 
   ax.set_xlabel(
-    "Seconds per 1024×1024 image (12 steps; shorter is faster)",
+    "Seconds per 1024×1024 image (Ideogram: 12 steps, seed 7; shorter is faster)",
     color=t["ink2"],
     fontsize=9.5,
     labelpad=8,

@@ -42,7 +42,8 @@ commit `3293483`) across six prompts at 1024×1024, 12 steps, seed 7, alongside 
 ![Time per 1024x1024 image across H100, hosted Nano Banana 3, and 48 GB M4 Pro MacBook. H100 runs take 3.1 to 8.1 seconds, hosted Nano Banana 3 takes 11.5 seconds, and M4 Pro MLX 4-bit takes 182 to 217 seconds.](../assets/charts/local-models-speed-light.svg#only-light)
 ![Time per 1024x1024 image across H100, hosted Nano Banana 3, and 48 GB M4 Pro MacBook. H100 runs take 3.1 to 8.1 seconds, hosted Nano Banana 3 takes 11.5 seconds, and M4 Pro MLX 4-bit takes 182 to 217 seconds.](../assets/charts/local-models-speed-dark.svg#only-dark)
 
-All rows below are 1024×1024, 12 steps, seed 7 across the same six prompts.
+All Ideogram 4.6 dev runs used 1024×1024, 12 steps, and seed 7 across the same six prompts; hosted
+Nano Banana 3 (`gdm:nb3`) used the same prompts at 1K (`1:1`) with provider defaults.
 
 | Hardware & runtime | Weights (transformer + encoder) | Seconds / image (short / rewritten) | Peak GPU memory |
 | --- | --- | --- | --- |
@@ -69,7 +70,7 @@ All rows below are 1024×1024, 12 steps, seed 7 across the same six prompts.
 
 <figure markdown>
   ![Four-column comparison across six prompts: Nano Banana 3 hosted, Ideogram 4.6 dev with short prompts, Ideogram 4.6 dev with Ideogram's prompt rewriter, and the 4-bit MLX build with rewritten prompts.](../assets/local-models-compare.webp)
-  <figcaption>Six prompts at 1024×1024, seed 7. Left to right: Nano Banana 3 (hosted), Ideogram 4.6 dev BF16 with your prompt, Ideogram 4.6 dev BF16 with Ideogram's prompt rewriter, and Ideogram 4.6 dev 4-bit MLX with the rewritten prompt.</figcaption>
+  <figcaption>Six prompts at 1024×1024 (Ideogram 4.6 dev at 12 steps, seed 7; Nano Banana 3 at 1K <code>1:1</code> with provider defaults). Left to right: Nano Banana 3 (hosted), Ideogram 4.6 dev BF16 with your prompt, Ideogram 4.6 dev BF16 with Ideogram's prompt rewriter, and Ideogram 4.6 dev 4-bit MLX with the rewritten prompt.</figcaption>
 </figure>
 
 - **Short prompts miss on graphics and text.** Without rewriting, Ideogram 4.6 dev drew fake
