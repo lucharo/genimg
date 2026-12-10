@@ -18,6 +18,7 @@ import errno
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socketserver
 import subprocess
@@ -35,6 +36,7 @@ from .providers.base import ALL_ASPECTS, _res_order
 
 # Extensions we treat as loadable source images.
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+_LAYER_NUM_RE = re.compile(r"_layer(\d+)\.[^.]+$")
 
 
 def _aspect_sort(aspects) -> list[str]:
@@ -342,6 +344,20 @@ class Studio:
         "resultUrl": f"/gen/{job.out.name}?t={int(time.time())}",
         "fileName": job.out.name,
       }
+    if rc == 0:
+      layer_files = sorted(
+        (p for p in self.gen_dir.glob(f"{job.out.stem}_layer*.*") if p.is_file()),
+        key=lambda p: int(m.group(1)) if (m := _LAYER_NUM_RE.search(p.name)) else 999,
+      )
+      if layer_files:
+        ts = int(time.time())
+        return {
+          "status": "done",
+          "elapsed": round(time.time() - job.started, 1),
+          "resultUrl": f"/gen/{layer_files[0].name}?t={ts}",
+          "fileName": layer_files[0].name,
+          "layers": [{"url": f"/gen/{p.name}?t={ts}", "fileName": p.name} for p in layer_files],
+        }
     return {"status": "error", "error": _tail(job.log)}
 
 

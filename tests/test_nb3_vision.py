@@ -414,6 +414,43 @@ class GeminiVisionModesTests(unittest.TestCase):
     self.assertEqual(client.calls[1]["contents"][0].inline_data.data, big_bytes)  # untouched original 4K/2K
     self.assertEqual(client.calls[1]["contents"][1].inline_data.data, mid_small)  # 2K intermediate in original slot
 
+  def test_two_step_8k_preserves_jpeg_mime_from_first_pass(self) -> None:
+    small = _make_png(self.tmp / "s.png", (512, 512))
+    out = self.tmp / "s_8k.png"
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (12, 34, 56)).save(buf, format="JPEG")
+    mid_jpeg = buf.getvalue()
+    resp_2k = _gemini_resp([gtypes.Part.from_bytes(data=mid_jpeg, mime_type="image/jpeg")],
+                           prompt_tokens=None, out_image=1680)
+    resp_8k = _gemini_resp([gtypes.Part.from_bytes(data=_png_bytes((64, 64)), mime_type="image/png")],
+                           prompt_tokens=None, out_image=11340)
+    client = _RecordingGeminiClient([resp_2k, resp_8k])
+    with patch.object(gp, "get_client", return_value=client):
+      generate(GenerateRequest(prompt="", output=out, model="gdm:nb3",
+                               input=small, resolution="8K", task="upscale"))
+    step2_part = client.calls[1]["contents"][0]
+    self.assertEqual(step2_part.inline_data.mime_type, "image/jpeg")
+    self.assertEqual(step2_part.inline_data.data, mid_jpeg)
+
+  def test_draw_studio_status_recognizes_multilayer_outputs(self) -> None:
+    from unittest.mock import MagicMock
+
+    from genimg import draw
+    with (patch.object(metadata, "GENIMG_HOME", self.tmp),
+          patch.object(metadata, "GEN_DIR", self.tmp / "generations")):
+      studio = draw.Studio([], "gdm:nb3")
+      base_out = studio.gen_dir / "draw_m1.png"
+      for idx in (1, 0):
+        (studio.gen_dir / f"draw_m1_layer{idx}.png").write_bytes(b"png")
+      proc = MagicMock()
+      proc.poll.return_value = 0
+      log = studio.workdir / "m1.log"
+      log.write_text("")
+      studio.jobs["m1"] = draw._Job("m1", "gdm:nb3", proc, base_out, log)
+      st = studio.status("m1")
+    self.assertEqual(st["status"], "done")
+    self.assertEqual([x["fileName"] for x in st["layers"]], ["draw_m1_layer0.png", "draw_m1_layer1.png"])
+
 
 class CLIVisionValidationAndSubcommandTests(unittest.TestCase):
   def setUp(self) -> None:

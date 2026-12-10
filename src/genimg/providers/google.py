@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import io
 import mimetypes
-import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -354,36 +353,37 @@ class GeminiImageGen(IImageGen):
     ep = endpoint_of(client)
     usages: list[Usage | None] = []
 
-    def run_pass(src_paths: list[Path], target_req: GenerateRequest, out_paths: list[Path]) -> list[Path]:
-      parts = [_image_part_from_path(p) for p in src_paths]
+    def call_parts(parts: list[types.Part], target_req: GenerateRequest) -> list[Any]:
       resp = self._call_with_retry(client, target_req.model, parts, self._config(target_req, vertex=vertex))
       media = [p for p in (resp.parts or []) if p.inline_data is not None]
-      if len(media) < len(src_paths):
-        raise RuntimeError(f"Upscale returned {len(media)}/{len(src_paths)} image(s).")
-      saved = [_write_inline_part(media[j], out_paths[j]) for j in range(len(src_paths))]
+      if len(media) < len(parts):
+        raise RuntimeError(f"Upscale returned {len(media)}/{len(parts)} image(s).")
       usages.append(usage_from(resp, ep))
-      return saved
+      return media
 
     reserved = _input_paths_set(req)
     final_outs = [_avoid_input_collision(self.numbered_path(req.output, j, len(inputs)), reserved)
                   for j in range(len(inputs))]
+    step_parts = [_image_part_from_path(p) for p in inputs]
     if req.resolution == "8K":
       small_indices = [j for j, p in enumerate(inputs) if needs_two_step_8k_one(p)]
       if small_indices:
-        with tempfile.TemporaryDirectory(prefix="genimg-upscale-2k-") as tmp:
-          small_srcs = [inputs[j] for j in small_indices]
-          mid_outs = [Path(tmp) / f"mid_{k}.png" for k in range(len(small_indices))]
-          step1_req = req.model_copy(update={"resolution": "2K"})
-          mid_paths = run_pass(small_srcs, step1_req, mid_outs)
-          # Preserve original order: replace only the sub-2K inputs with their 2K intermediates,
-          # leaving already-eligible >=2K/4K inputs untouched.
-          step2_inputs = list(inputs)
-          for j, mid in zip(small_indices, mid_paths):
-            step2_inputs[j] = mid
-          saved = run_pass(step2_inputs, req, final_outs)
-        return saved, usages
+        step1_req = req.model_copy(update={"resolution": "2K"})
+        mid_media = call_parts([step_parts[j] for j in small_indices], step1_req)
+        # Preserve original order and exact returned bytes + MIME type (e.g. image/jpeg or image/png)
+        # without re-guessing MIME from a filename extension.
+        for j, part in zip(small_indices, mid_media):
+          inline = part.inline_data
+          mime = (getattr(inline, "mime_type", None) or "image/png").lower()
+          raw = getattr(inline, "data", None)
+          if not isinstance(raw, (bytes, bytearray)):
+            buf = io.BytesIO()
+            part.as_image().save(buf, format="PNG")
+            raw, mime = buf.getvalue(), "image/png"
+          step_parts[j] = types.Part.from_bytes(data=bytes(raw), mime_type=mime)
 
-    saved = run_pass(inputs, req, final_outs)
+    final_media = call_parts(step_parts, req)
+    saved = [_write_inline_part(final_media[j], final_outs[j]) for j in range(len(inputs))]
     return saved, usages
 
   def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path | list[Path], Usage | list[Usage | None] | None]:
