@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import errno
+import io
 import ipaddress
 import json
 import os
@@ -292,12 +293,32 @@ class Studio:
                   "model": info.get("model"), "time": info.get("time")})
     return out
 
+  def _stage_example_path(self, path: Path, dest: Path) -> Path:
+    """Normalize a resolved example path: transcode GIF to PNG (so all providers accept it)
+    and stage paths containing ':' under a delimiter-free temp file so `--example BEFORE:AFTER`
+    never splits mid-filename."""
+    if path.suffix.lower() == ".gif":
+      from PIL import Image
+      with Image.open(path) as img:
+        img.convert("RGBA").save(dest, format="PNG")
+      return dest
+    if ":" in str(path):
+      dest.write_bytes(path.read_bytes())
+      return dest
+    return path
+
   def _resolve_example_image(self, ref: str, dest: Path) -> Path:
     """Resolve a 1-shot example image from a raster data URL, `/src/<idx>`, or `/gen/<name>` safely."""
     if ref.startswith("data:image/"):
-      if ref.lower().startswith("data:image/svg+xml"):
+      lower = ref.lower()
+      if lower.startswith("data:image/svg+xml"):
         raise ValueError("1-shot example images must be raster PNG/JPEG/WebP/GIF, not SVG.")
       raw = base64.b64decode(ref.split(",", 1)[-1])
+      if lower.startswith("data:image/gif"):
+        from PIL import Image
+        with Image.open(io.BytesIO(raw)) as img:
+          img.convert("RGBA").save(dest, format="PNG")
+        return dest
       dest.write_bytes(raw)
       return dest
     route = urlparse(ref).path
@@ -311,7 +332,7 @@ class Studio:
         raise ValueError(f"source image missing: {ref}")
       if path.suffix.lower() not in IMAGE_EXTS:
         raise ValueError("1-shot example images must be raster PNG/JPEG/WebP/GIF, not SVG.")
-      return path
+      return self._stage_example_path(path, dest)
     if route.startswith("/gen/"):
       name = _safe_name(route[len("/gen/"):])
       if Path(name).suffix.lower() not in IMAGE_EXTS:
@@ -319,7 +340,7 @@ class Studio:
       path = (self.gen_dir / name).resolve()
       if path.parent != self.gen_dir.resolve() or not path.is_file():
         raise ValueError(f"generated image not found: {ref}")
-      return path
+      return self._stage_example_path(path, dest)
     raise ValueError("example image must be a raster data URL, /src/<idx>, or /gen/<name>")
 
   # ---- job lifecycle ----
@@ -853,7 +874,7 @@ const BOOT = /*__BOOT__*/;
     wrap.addEventListener("dragover", e=>{e.preventDefault(); if(!S.dragActive){S.dragActive=true; wrap.style.borderColor="var(--accent)"; wrap.style.borderStyle="dashed";}});
     wrap.addEventListener("dragleave", ()=>{S.dragActive=false; wrap.style.borderColor="var(--border)"; wrap.style.borderStyle="solid";});
     wrap.addEventListener("drop", onDrop);
-    $("modelSel").addEventListener("change", e=>{ S.model=e.target.value; if(!(MM[S.model]||{}).maskEdit&&S.tool==="mask")setTool("move"); renderTopbar(); renderToolbar(); renderVisionBar(); renderCost(); });
+    $("modelSel").addEventListener("change", e=>selectModel(e.target.value));
     ro = new ResizeObserver(sizeCanvas); ro.observe(cv);
     renderTopbar(); renderToolbar(); renderLayers(); renderVisionBar(); renderPrompt(); renderCost(); renderTray(); renderSrc(); renderGrid();
     sizeCanvas();
@@ -1287,13 +1308,25 @@ const BOOT = /*__BOOT__*/;
   }
   function updateZoom(){ const z=$("zoompct"); if(z) z.textContent=Math.round(S.view.s*100)+"%"; }
   function toWorld(e){ const r=cv.getBoundingClientRect(), v=S.view; return [((e.clientX-r.left)-v.x)/v.s, ((e.clientY-r.top)-v.y)/v.s]; }
+  function selectModel(m){
+    S.model=m;
+    const sel=$("modelSel"); if(sel)sel.value=m;
+    if(!(MM[S.model]||{}).maskEdit&&S.tool==="mask")setTool("move");
+    renderTopbar(); renderToolbar(); renderVisionBar(); renderCost();
+  }
   function hitItem(p){ for(let i=S.items.length-1;i>=0;i--){const it=S.items[i]; if(!it.hidden&&p[0]>=it.x&&p[0]<=it.x+it.w&&p[1]>=it.y&&p[1]<=it.y+it.h) return it;} return null; }
   function distToStroke(p,st){ let best=Infinity; const pts=st.pts; for(let i=0;i<pts.length-1;i++){const[x1,y1]=pts[i],[x2,y2]=pts[i+1],dx=x2-x1,dy=y2-y1,L2=dx*dx+dy*dy; let t=L2?((p[0]-x1)*dx+(p[1]-y1)*dy)/L2:0; t=Math.max(0,Math.min(1,t)); const ex=x1+dx*t-p[0],ey=y1+dy*t-p[1]; best=Math.min(best,ex*ex+ey*ey);} return Math.sqrt(best); }
   function deleteAt(p){ const thr=12/S.view.s; const i=S.strokes.findIndex(st=>!st.erase&&distToStroke(p,st)<=Math.max(thr,st.size*2)); if(i>=0){S.strokes.splice(i,1);canvasRev++;redraw();} }
   function pdown(e){
     e.target.setPointerCapture(e.pointerId); const p=toWorld(e), v=S.view;
     if(e.button===1||S.tool==="move"){
-      const it=e.button===1?null:hitItem(p);
+      let it=null;
+      if(e.button!==1){
+        // Honor an explicitly selected visible layer when dragging overlapping aligned layers.
+        const sel=S.selectedId!=null?S.items.find(x=>x.id===S.selectedId&&!x.hidden):null;
+        if(sel&&p[0]>=sel.x&&p[0]<=sel.x+sel.w&&p[1]>=sel.y&&p[1]<=sel.y+sel.h) it=sel;
+        else it=hitItem(p);
+      }
       if(it){movingId=it.id;moveOff=[p[0]-it.x,p[1]-it.y]; if(S.selectedId!==it.id){S.selectedId=it.id;renderToolbar();renderLayers();redraw();}}
       else {panning={sx:e.clientX,sy:e.clientY,vx:v.x,vy:v.y}; if(S.selectedId!=null){S.selectedId=null;renderToolbar();renderLayers();redraw();}}
       return;
@@ -1549,7 +1582,7 @@ const BOOT = /*__BOOT__*/;
       renderTray();
     }catch(err){ S.jobs.push({id:"e"+(++_jid),model:S.model,overrides:opts,status:"error",error:err.message||String(err),createdAt:Date.now()}); renderTray(); }
   }
-  function retry(jid){ const j=S.jobs.find(x=>x.id===jid); const m=j?j.model:S.model; S.model=m; renderTopbar(); renderCost(); generate(j&&j.overrides); }
+  function retry(jid){ const j=S.jobs.find(x=>x.id===jid); const m=j?j.model:S.model; selectModel(m); generate(j&&j.overrides); }
 
   // ---------- poll loop ----------
   setInterval(async ()=>{

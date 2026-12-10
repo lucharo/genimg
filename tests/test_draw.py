@@ -1027,6 +1027,21 @@ class StudioVisionModesTests(unittest.TestCase):
       with self.assertRaises(ValueError):
         self.studio._resolve_example_image(bad_ex, self.tmp / "ex.png")
 
+    # GIF source is transcoded to PNG and colon-containing filenames are staged to delimiter-free temp paths.
+    from PIL import Image
+    gif_src = self.tmp / "before:1.gif"
+    Image.new("RGB", (16, 16), (9, 8, 7)).save(gif_src, format="GIF")
+    colon_png = self.tmp / "after:2.png"
+    Image.new("RGB", (16, 16), (1, 2, 3)).save(colon_png, format="PNG")
+    studio2 = draw.Studio([gif_src, colon_png], default_model="oai:gi2")
+    res_gif = studio2._resolve_example_image("/src/0", self.tmp / "staged_gif.png")
+    res_colon = studio2._resolve_example_image("/src/1", self.tmp / "staged_colon.png")
+    self.assertEqual(res_gif.suffix, ".png")
+    self.assertNotIn(":", res_gif.name)
+    self.assertNotIn(":", res_colon.name)
+    with Image.open(res_gif) as decoded:
+      self.assertEqual(decoded.format, "PNG")
+
   def test_browser_mask_flatten_alignment_and_clean_base_image(self) -> None:
     """Behavioral JS test: paint a mask over a translated/scaled canvas, run draw.PAGE's
     real flatten({includeMask:true}) and verify matching dimensions, accurate mask pixel
