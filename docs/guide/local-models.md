@@ -64,11 +64,13 @@ same six prompts at 1K (`1:1`) with provider defaults.
 - **On an H100, `sd-server` at BF16 is the fastest route**, beating both `diffusers` and 4-bit MLX.
   Quantised GGUFs trade speed for memory (cutting peak VRAM from 35.6 GiB to 13.0 GiB). Reference
   edits through `/v1/images/edits` take about 4 s per image.
-- **On the M4 Pro, MLX is faster while `stable-diffusion.cpp` uses less memory.** Three interleaved
-  MLX rounds (raw, rewritten, raw repeat) agreed within 3.6% with bit-identical outputs, so the
-  ~3-minute floor is the hardware, not background load. `stable-diffusion.cpp` (`Q4_K` on Metal)
-  was 2.8× slower at 509 s (~8.5 minutes per image, ~41 s/step), but peaked at 9.8 GiB — 4.6 GiB
-  less than MLX even with the `Q4_K` text encoder loaded live on Metal.
+- **On the M4 Pro, MLX was faster in our runs while `stable-diffusion.cpp` used less memory.**
+  Three interleaved MLX rounds (raw, rewritten, raw repeat) agreed within 3.6% with bit-identical
+  outputs, so the ~3-minute MLX floor is the hardware, not background load. `stable-diffusion.cpp`
+  (`Q4_K` on Metal) averaged 509 s (~8.5 minutes per image, ~41 s/step), roughly 2.8× slower in our
+  run, though those two non-interleaved prompts ran under heavy background load (5-minute load
+  24–31) and may overstate the runtime gap. Its 9.8 GiB peak memory — 4.6 GiB less than MLX even
+  with the `Q4_K` text encoder loaded live on Metal — is not affected by load.
 
 ## Quality
 
@@ -129,7 +131,8 @@ uv pip install --python .venv/bin/python \
 
 See the [mflux repository](https://github.com/felix-ab/mflux/tree/ideogram-4.6) for generation
 flags and quantisation commands. `stable-diffusion.cpp` also builds with Metal (`-DSD_METAL=ON`)
-and fits under 10 GiB with `Q4_K` weights, at roughly 8.5 minutes per 1024×1024 image.
+and fits under 10 GiB with `Q4_K` weights (509 s per 1024×1024 image in our two-prompt run under
+heavy background load).
 
 ## Where genimg stands
 

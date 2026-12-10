@@ -76,7 +76,7 @@ ROWS: list[Row] = [
   Row("Hosted · Nano Banana 3 (gdm:nb3)", 11.5, "11.5 s  (~$0.04)", "hosted"),
   Row("M4 Pro · MLX 4-bit (short prompts)", 181.6, "182 s  (14.4 GiB)", "mac"),
   Row("M4 Pro · MLX 4-bit (rewritten prompts)", 216.6, "217 s  (15.1 GiB)", "mac"),
-  Row("M4 Pro · stable-diffusion.cpp (Q4_K)", 509.4, "509 s  (9.8 GiB)", "mac"),
+  Row("M4 Pro · stable-diffusion.cpp (Q4_K)*", 509.4, "509 s  (9.8 GiB)", "mac"),
 ]
 
 HATCH = {"h100": "///", "hosted": "", "mac": ".."}
@@ -153,7 +153,7 @@ def draw(theme: str) -> Path:
   fig.text(
     0.02,
     0.96,
-    "An H100 serves Ideogram 4.6 dev in seconds; an M4 Pro takes 3 to 8.5 minutes",
+    "An H100 serves Ideogram 4.6 dev in seconds; an M4 Pro takes over 3 minutes",
     fontsize=12,
     fontweight="bold",
     color=t["ink"],
@@ -163,7 +163,7 @@ def draw(theme: str) -> Path:
   fig.text(
     0.02,
     0.905,
-    "Short prompts unless noted · peak memory in brackets · prompt rewrite adds ~58 s on an H100",
+    "Short prompts unless noted · peak memory in brackets · *2 non-interleaved prompts under heavy load",
     fontsize=9,
     color=t["muted"],
     ha="left",
