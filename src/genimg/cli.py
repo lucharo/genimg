@@ -1049,7 +1049,8 @@ def draw_cmd(
     default_model = canonical
   else:
     if model:
-      err_console.print(f"[yellow]{_rich_escape(requested)} can't edit images in the studio; starting with gdm:nb2.[/yellow]")
+      err_console.print(f"[yellow]{_rich_escape(requested)} is not one of the studio's image-editing models "
+                        "(`genimg draw` lists them in its model picker); starting with gdm:nb2.[/yellow]")
     default_model = "gdm:nb2"
 
   try:
