@@ -842,5 +842,173 @@ class DrawCommandModelTests(unittest.TestCase):
         serve.assert_not_called()
 
 
+class StudioVisionModesTests(unittest.TestCase):
+  """NB3 vision features in Draw Studio: mask brush, transparent, SVG, upscale, layers & 1-shot pairs."""
+
+  def setUp(self) -> None:
+    self.tmp = Path(tempfile.mkdtemp())
+    self.src = self.tmp / "src.png"
+    from PIL import Image
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(self.src, format="PNG")
+    self._patches = [
+      patch.object(metadata, "GENIMG_HOME", self.tmp),
+      patch.object(metadata, "GEN_DIR", self.tmp / "generations"),
+      patch.object(draw, "_genimg_cmd", return_value=["genimg"]),
+      patch.object(cli.config, "load", return_value={}),
+      patch.object(cli.auth_resolve, "info", return_value=AuthInfo("vertex", "env", "-", "ADC", True)),
+      patch.object(draw.discovery, "load_fresh_cache", return_value=None),
+      patch.object(draw.auth_resolve, "all_info", return_value={
+        "google": AuthInfo("vertex", "env", "-", "ADC", True),
+        "openai": AuthInfo("direct", "env", "-", "KEY", True),
+        "codex": AuthInfo("unset", "-", "-", "-", False, "Run `codex login`"),
+      }),
+    ]
+    for p in self._patches:
+      p.start()
+      self.addCleanup(p.stop)
+    self.studio = draw.Studio([self.src], default_model="gdm:nb3")
+
+  def _dry_run(self, argv: list[str]) -> str | None:
+    args = argv[1:]
+    if "--" in args:
+      args = args[:args.index("--")] + ["--dry-run"] + args[args.index("--"):]
+    else:
+      args = [*args, "--dry-run"]
+    res = CliRunner().invoke(cli._app, args)
+    if res.exit_code == 0 and "dry-run: no API call made" in res.output:
+      return None
+    return res.output.strip() or repr(res.exception)
+
+  def _spawn_argv(self, **kw) -> list[str]:
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(buf, format="PNG")
+    data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    defaults = dict(image_b64=data_url, prompt="edit", model="gdm:nb3",
+                    quality=None, resolution="2K", aspect="16:9", thinking="high", w=64, h=64)
+    defaults.update(kw)
+    with patch.object(draw.subprocess, "Popen", return_value=MagicMock()) as popen:
+      self.studio.start_job(**defaults)
+    return popen.call_args.args[0]
+
+  def test_studio_models_expose_nb3_vision_capabilities(self) -> None:
+    models = {m["alias"]: m for m in draw._studio_models()}
+    nb3 = models["gdm:nb3"]
+    self.assertTrue(nb3["maskEdit"] and nb3["transparent"] and nb3["svgLayering"] and nb3["customSize"])
+    self.assertEqual(nb3["upscaleResolutions"], ["2K", "4K", "8K"])
+    nb2 = models["gdm:nb2"]
+    self.assertFalse(nb2["maskEdit"] or nb2["transparent"] or nb2["svgLayering"] or nb2["upscaleResolutions"])
+
+  def test_vision_job_argvs_pass_cli_dry_run_parity(self) -> None:
+    # Binary mask omits -a and -r and passes --mask.
+    argv_mask = self._spawn_argv(mask_b64=_IMG_DATAURL, resolution="4K", aspect="16:9")
+    self.assertIn("--mask", argv_mask)
+    self.assertNotIn("-r", argv_mask)
+    self.assertNotIn("-a", argv_mask)
+    self.assertIsNone(self._dry_run(argv_mask))
+
+    # Transparent cutout passes --transparent.
+    argv_tr = self._spawn_argv(transparent=True)
+    self.assertIn("--transparent", argv_tr)
+    self.assertIsNone(self._dry_run(argv_tr))
+
+    # SVG clamps 4K -> 2K and uses .svg output.
+    argv_svg = self._spawn_argv(svg=True, resolution="4K")
+    self.assertIn("--svg", argv_svg)
+    self.assertEqual(argv_svg[argv_svg.index("-r") + 1], "2K")
+    self.assertTrue(argv_svg[argv_svg.index("-o") + 1].endswith(".svg"))
+    self.assertIsNone(self._dry_run(argv_svg))
+
+    # Upscale invokes `genimg upscale` subcommand directly.
+    argv_up = self._spawn_argv(upscale=True, resolution="4K", prompt="")
+    self.assertEqual(argv_up[1], "upscale")
+    self.assertEqual(argv_up[argv_up.index("-r") + 1], "4K")
+    self.assertIsNone(self._dry_run(argv_up))
+
+    # 1-shot example pair from /src/0 + data URL passes --example BEFORE:AFTER.
+    argv_ex = self._spawn_argv(example_before="/src/0", example_after=_IMG_DATAURL)
+    self.assertIn("--example", argv_ex)
+    self.assertIsNone(self._dry_run(argv_ex))
+
+  def test_example_resolution_blocks_traversal_and_unknown_refs(self) -> None:
+    dest = self.studio.workdir / "ex.png"
+    self.assertEqual(self.studio._resolve_example_image("/src/0", dest), self.src)
+    gen_img = self.studio.gen_dir / "saved.png"
+    gen_img.write_bytes(b"png")
+    self.assertEqual(self.studio._resolve_example_image("/gen/saved.png?t=123", dest), gen_img.resolve())
+    for bad in ("/etc/passwd", "/src/99", "/gen/../../etc/passwd", "https://evil.example/a.png"):
+      with self.subTest(bad=bad), self.assertRaises(ValueError):
+        self.studio._resolve_example_image(bad, dest)
+
+  def test_status_reports_svg_and_multilayer_outputs(self) -> None:
+    proc = MagicMock()
+    proc.poll.return_value = 0
+    log = self.studio.workdir / "j.log"
+    log.write_text("")
+
+    # SVG + preview
+    svg_out = self.studio.gen_dir / "draw_s1.svg"
+    svg_prev = self.studio.gen_dir / "draw_s1_preview.png"
+    svg_out.write_text("<svg/>")
+    svg_prev.write_bytes(b"png")
+    with patch.object(draw.time, "time", return_value=2000.0):
+      self.studio.jobs["s1"] = draw._Job("s1", "gdm:nb3", proc, svg_out, log, kind="svg")
+      st = self.studio.status("s1")
+    self.assertEqual(st["status"], "done")
+    self.assertEqual(st["resultUrl"], "/gen/draw_s1_preview.png?t=2000")
+    self.assertEqual(st["svgUrl"], "/gen/draw_s1.svg?t=2000")
+
+    # Multi-layer outputs (_layer0, _layer1, _layer2)
+    base_out = self.studio.gen_dir / "draw_l1.png"
+    for idx in (2, 0, 1):
+      (self.studio.gen_dir / f"draw_l1_layer{idx}.png").write_bytes(b"png")
+    with patch.object(draw.time, "time", return_value=2001.0):
+      self.studio.jobs["l1"] = draw._Job("l1", "gdm:nb3", proc, base_out, log)
+      stl = self.studio.status("l1")
+    self.assertEqual(stl["status"], "done")
+    self.assertEqual([x["fileName"] for x in stl["layers"]],
+                     ["draw_l1_layer0.png", "draw_l1_layer1.png", "draw_l1_layer2.png"])
+
+  def test_http_endpoint_rejects_unsupported_vision_combos_and_serves_svg(self) -> None:
+    self.studio.start_job = MagicMock(return_value="draw999")
+    httpd = draw._Server(("127.0.0.1", 0), draw._make_handler(self.studio))
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    self.addCleanup(httpd.server_close)
+    self.addCleanup(httpd.shutdown)
+
+    def post(payload: dict) -> tuple[int, dict]:
+      conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=2)
+      self.addCleanup(conn.close)
+      conn.request("POST", "/generate", body=json.dumps(payload), headers={"Content-Type": "application/json"})
+      r = conn.getresponse()
+      return r.status, json.loads(r.read())
+
+    # Rejects half example pair, mask on non-NB3, mask+svg, upscale without image.
+    for bad in (
+      {"prompt": "x", "model": "gdm:nb3", "exampleBefore": "/src/0"},
+      {"prompt": "x", "model": "gdm:nb2", "image": _IMG_DATAURL, "mask": _IMG_DATAURL},
+      {"prompt": "x", "model": "gdm:nb3", "image": _IMG_DATAURL, "mask": _IMG_DATAURL, "svg": True},
+      {"prompt": "", "model": "gdm:nb3", "upscale": True},
+    ):
+      code, _ = post(bad)
+      self.assertEqual(code, 400, bad)
+    self.studio.start_job.assert_not_called()
+
+    # Valid upscale request succeeds and forwards upscale=True.
+    code, body = post({"prompt": "", "model": "gdm:nb3", "image": _IMG_DATAURL, "upscale": True, "resolution": "4K"})
+    self.assertEqual(code, 200, body)
+    self.assertTrue(self.studio.start_job.call_args.kwargs["upscale"])
+
+    # SVG file served with image/svg+xml MIME type.
+    (self.studio.gen_dir / "out.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=2)
+    self.addCleanup(conn.close)
+    conn.request("GET", "/gen/out.svg")
+    r = conn.getresponse()
+    self.assertEqual(r.status, 200)
+    self.assertEqual(r.getheader("Content-Type"), "image/svg+xml")
+
+
 if __name__ == "__main__":
   unittest.main()

@@ -69,6 +69,11 @@ def _studio_models() -> list[dict]:
       "resolutionOptionsByAspect": caps.resolution_options_by_aspect(),
       "aspectOptions": _aspect_sort(caps.aspect_ratios),
       "thinkingOptions": list(caps.thinking_levels),
+      "maskEdit": caps.mask_edit,
+      "transparent": caps.transparent,
+      "svgLayering": caps.svg_layering,
+      "upscaleResolutions": sorted(caps.upscale_resolutions, key=_res_order),
+      "customSize": caps.custom_size,
       "prices": provider.price_table(spec.model_id),
       "subscription": provider.billing == "subscription",
     })
@@ -225,15 +230,16 @@ def _genimg_cmd() -> list[str]:
 
 
 class _Job:
-  __slots__ = ("id", "model", "proc", "out", "log", "started")
+  __slots__ = ("id", "model", "proc", "out", "log", "started", "kind")
 
-  def __init__(self, jid: str, model: str, proc: subprocess.Popen, out: Path, log: Path):
+  def __init__(self, jid: str, model: str, proc: subprocess.Popen, out: Path, log: Path, kind: str = "generate"):
     self.id = jid
     self.model = model
     self.proc = proc
     self.out = out
     self.log = log
     self.started = time.time()
+    self.kind = kind
 
 
 class Studio:
@@ -286,47 +292,103 @@ class Studio:
                   "model": info.get("model"), "time": info.get("time")})
     return out
 
+  def _resolve_example_image(self, ref: str, dest: Path) -> Path:
+    """Resolve a 1-shot example image from a data URL, `/src/<idx>`, or `/gen/<name>` safely."""
+    if ref.startswith("data:image/"):
+      raw = base64.b64decode(ref.split(",", 1)[-1])
+      dest.write_bytes(raw)
+      return dest
+    route = urlparse(ref).path
+    if route.startswith("/src/"):
+      try:
+        idx = int(route[len("/src/"):])
+        path = self.sources[idx]
+      except (ValueError, IndexError):
+        raise ValueError(f"unknown source image: {ref}") from None
+      if not path.is_file():
+        raise ValueError(f"source image missing: {ref}")
+      return path
+    if route.startswith("/gen/"):
+      name = _safe_name(route[len("/gen/"):])
+      path = (self.gen_dir / name).resolve()
+      if path.parent != self.gen_dir.resolve() or not path.is_file():
+        raise ValueError(f"generated image not found: {ref}")
+      return path
+    raise ValueError("example image must be a data URL, /src/<idx>, or /gen/<name>")
+
   # ---- job lifecycle ----
   def start_job(self, *, image_b64: str | None, prompt: str, model: str,
                 quality: str | None, resolution: str | None, w: int, h: int,
-                aspect: str | None = None, thinking: str | None = None) -> str:
+                aspect: str | None = None, thinking: str | None = None,
+                mask_b64: str | None = None, transparent: bool = False,
+                svg: bool = False, upscale: bool = False,
+                example_before: str | None = None, example_after: str | None = None) -> str:
     jid = "draw" + secrets.token_hex(6)  # collision-resistant across processes/restarts
     draft = None
     if image_b64:
       png = base64.b64decode(image_b64.split(",", 1)[-1])
       draft = self.workdir / f"{jid}_in.png"
       draft.write_bytes(png)
-    out = self.gen_dir / f"draw_{jid}.png"
+    out = self.gen_dir / f"draw_{jid}{'.svg' if svg else '.png'}"
     logp = self.workdir / f"{jid}.log"
 
     provider = _provider_of(model)
     model_info = next((item for item in STUDIO_MODELS if item["alias"] == model), None)
-    aspect_options = model_info.get("aspectOptions") if model_info else None
-    aspect, res = pick_size(provider, w, h, resolution, aspect, aspect_options,
-                            model_id=(model_info or {}).get("modelId"))
-    # Invoke the hidden `_run` command with OPTIONS FIRST, then `--`, then the prompt — so a
-    # prompt beginning with "-" (the default prompt does) is parsed as a positional, not an
-    # unknown option. `genimg "- text" ...` otherwise errors with "No such option: -".
-    cmd = _genimg_cmd() + ["_run", "-m", model]
-    if draft:
-      cmd += ["-i", str(draft)]
-    if aspect:
-      cmd += ["-a", aspect]
-    cmd += ["-o", str(out)]
-    if res:
-      cmd += ["-r", res]
-    # Only values this model offers; anything else (a control left over from another model)
-    # falls back to the CLI's default rather than failing the job.
-    if quality in (model_info or {}).get("qualityOptions", ()):
-      cmd += ["-q", quality]
-    if thinking in (model_info or {}).get("thinkingOptions", ()):
-      cmd += ["--thinking", thinking]
-    cmd += ["--", prompt]
+
+    if upscale:
+      if draft is None:
+        raise ValueError("upscale requires an image on the canvas")
+      allowed_up = (model_info or {}).get("upscaleResolutions") or ()
+      if not allowed_up:
+        raise ValueError(f"{model} does not support direct upscaling")
+      up_res = resolution if resolution in allowed_up else ("2K" if "2K" in allowed_up else allowed_up[0])
+      cmd = _genimg_cmd() + ["upscale", str(draft), "-m", model, "-r", up_res, "-o", str(out)]
+      if transparent and (model_info or {}).get("transparent"):
+        cmd += ["--transparent"]
+      kind = "upscale"
+    else:
+      aspect_options = model_info.get("aspectOptions") if model_info else None
+      aspect, res = pick_size(provider, w, h, resolution, aspect, aspect_options,
+                              model_id=(model_info or {}).get("modelId"))
+      # Invoke the hidden `_run` command with OPTIONS FIRST, then `--`, then the prompt — so a
+      # prompt beginning with "-" (the default prompt does) is parsed as a positional, not an
+      # unknown option. `genimg "- text" ...` otherwise errors with "No such option: -".
+      cmd = _genimg_cmd() + ["_run", "-m", model]
+      if draft:
+        cmd += ["-i", str(draft)]
+      if mask_b64:
+        mask_path = self.workdir / f"{jid}_mask.png"
+        mask_path.write_bytes(base64.b64decode(mask_b64.split(",", 1)[-1]))
+        cmd += ["--mask", str(mask_path)]
+      else:
+        if aspect:
+          cmd += ["-a", aspect]
+        if res:
+          if svg and res in ("4K", "8K"):
+            res = "2K"  # embedded SVG raster layers cap at 2K
+          cmd += ["-r", res]
+      if example_before and example_after:
+        ex_b = self._resolve_example_image(example_before, self.workdir / f"{jid}_ex_before.png")
+        ex_a = self._resolve_example_image(example_after, self.workdir / f"{jid}_ex_after.png")
+        cmd += ["--example", f"{ex_b}:{ex_a}"]
+      if transparent:
+        cmd += ["--transparent"]
+      if svg:
+        cmd += ["--svg"]
+      cmd += ["-o", str(out)]
+      # Only values this model offers; anything else (a control left over from another model)
+      # falls back to the CLI's default rather than failing the job.
+      if quality in (model_info or {}).get("qualityOptions", ()):
+        cmd += ["-q", quality]
+      if thinking in (model_info or {}).get("thinkingOptions", ()):
+        cmd += ["--thinking", thinking]
+      cmd += ["--", prompt]
+      kind = "svg" if svg else ("mask" if mask_b64 else ("transparent" if transparent else "generate"))
 
     with open(logp, "wb") as logf:  # child dups the fd; parent closes its copy
       proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT)
     with self.lock:
-      self.jobs[jid] = _Job(jid, model, proc, out, logp)
+      self.jobs[jid] = _Job(jid, model, proc, out, logp, kind=kind)
     return jid
 
   def status(self, jid: str) -> dict:
@@ -337,27 +399,43 @@ class Studio:
     rc = job.proc.poll()
     if rc is None:
       return {"status": "running", "elapsed": round(time.time() - job.started, 1)}
-    if rc == 0 and job.out.exists():
-      return {
-        "status": "done",
-        "elapsed": round(time.time() - job.started, 1),
-        "resultUrl": f"/gen/{job.out.name}?t={int(time.time())}",
-        "fileName": job.out.name,
-      }
+    elapsed = round(time.time() - job.started, 1)
+    ts = int(time.time())
     if rc == 0:
-      layer_files = sorted(
-        (p for p in self.gen_dir.glob(f"{job.out.stem}_layer*.*") if p.is_file()),
-        key=lambda p: int(m.group(1)) if (m := _LAYER_NUM_RE.search(p.name)) else 999,
-      )
-      if layer_files:
-        ts = int(time.time())
+      if job.out.suffix.lower() == ".svg":
+        svg_ok = job.out.exists()
+        preview = job.out.with_name(f"{job.out.stem}_preview.png")
+        if svg_ok or preview.exists():
+          res_file = preview if preview.exists() else job.out
+          payload = {
+            "status": "done",
+            "elapsed": elapsed,
+            "resultUrl": f"/gen/{res_file.name}?t={ts}",
+            "fileName": job.out.name if svg_ok else preview.name,
+          }
+          if svg_ok:
+            payload["svgUrl"] = f"/gen/{job.out.name}?t={ts}"
+          return payload
+      elif job.out.exists():
         return {
           "status": "done",
-          "elapsed": round(time.time() - job.started, 1),
-          "resultUrl": f"/gen/{layer_files[0].name}?t={ts}",
-          "fileName": layer_files[0].name,
-          "layers": [{"url": f"/gen/{p.name}?t={ts}", "fileName": p.name} for p in layer_files],
+          "elapsed": elapsed,
+          "resultUrl": f"/gen/{job.out.name}?t={ts}",
+          "fileName": job.out.name,
         }
+      else:
+        layer_files = sorted(
+          (p for p in self.gen_dir.glob(f"{job.out.stem}_layer*.*") if p.is_file()),
+          key=lambda p: int(m.group(1)) if (m := _LAYER_NUM_RE.search(p.name)) else 999,
+        )
+        if layer_files:
+          return {
+            "status": "done",
+            "elapsed": elapsed,
+            "resultUrl": f"/gen/{layer_files[0].name}?t={ts}",
+            "fileName": layer_files[0].name,
+            "layers": [{"url": f"/gen/{p.name}?t={ts}", "fileName": p.name} for p in layer_files],
+          }
     return {"status": "error", "error": _tail(job.log)}
 
 
@@ -437,7 +515,7 @@ def _make_handler(studio: Studio):
         return self._send(404, "text/plain", b"not found")
       mime = {
         ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-        ".webp": "image/webp", ".gif": "image/gif",
+        ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml",
       }.get(path.suffix.lower(), "application/octet-stream")
       self._send(200, mime, path.read_bytes())
 
@@ -478,9 +556,17 @@ def _make_handler(studio: Studio):
       except json.JSONDecodeError:
         return self._send(400, "application/json", json.dumps({"error": "bad json"}))
       image = data.get("image") or None
-      prompt = (data.get("prompt") or "").strip() or (DEFAULT_PROMPT if image else "")
-      if not image and not prompt:
+      upscale = bool(data.get("upscale"))
+      mask_b64 = data.get("mask") or None
+      transparent = bool(data.get("transparent"))
+      svg = bool(data.get("svg"))
+      ex_before = data.get("exampleBefore") or None
+      ex_after = data.get("exampleAfter") or None
+      prompt = (data.get("prompt") or "").strip() or ("" if upscale else (DEFAULT_PROMPT if image else ""))
+      if not upscale and not image and not prompt:
         return self._send(400, "application/json", json.dumps({"error": "no image or prompt"}))
+      if bool(ex_before) != bool(ex_after):
+        return self._send(400, "application/json", json.dumps({"error": "1-shot example requires both before and after images"}))
       model = data.get("model") or studio.default_model
       model_info = models_by_alias.get(model)
       if model_info is None:
@@ -488,6 +574,28 @@ def _make_handler(studio: Studio):
       if not model_info["enabled"]:
         reason = model_info.get("reason") or "model is unavailable"
         return self._send(400, "application/json", json.dumps({"error": reason}))
+      if upscale and (not model_info.get("upscaleResolutions") or not image):
+        return self._send(400, "application/json", json.dumps({"error": "upscale requires a supporting model (gdm:nb3) and an image"}))
+      if mask_b64 and (not model_info.get("maskEdit") or not image):
+        return self._send(400, "application/json", json.dumps({"error": "binary mask editing requires gdm:nb3 and an image"}))
+      if mask_b64 and svg:
+        return self._send(400, "application/json", json.dumps({"error": "binary mask cannot be combined with SVG export"}))
+      if transparent and not model_info.get("transparent"):
+        return self._send(400, "application/json", json.dumps({"error": "transparent RGBA output requires gdm:nb3"}))
+      if svg and not model_info.get("svgLayering"):
+        return self._send(400, "application/json", json.dumps({"error": "editable SVG export requires gdm:nb3"}))
+      extra: dict = {}
+      if mask_b64:
+        extra["mask_b64"] = mask_b64
+      if transparent:
+        extra["transparent"] = True
+      if svg:
+        extra["svg"] = True
+      if upscale:
+        extra["upscale"] = True
+      if ex_before and ex_after:
+        extra["example_before"] = ex_before
+        extra["example_after"] = ex_after
       try:
         jid = studio.start_job(
           image_b64=image,
@@ -499,6 +607,7 @@ def _make_handler(studio: Studio):
           thinking=data.get("thinking"),
           w=int(data.get("w") or 1024),
           h=int(data.get("h") or 1024),
+          **extra,
         )
       except Exception as e:  # decode / spawn failure → surface to the tray
         return self._send(400, "application/json", json.dumps({"error": f"{type(e).__name__}: {e}"}))
@@ -612,7 +721,7 @@ PAGE = r"""<!doctype html>
   #studiogrid>.card{grid-column:1;min-height:0;overflow-y:auto}#splith{grid-column:2}#traycol{grid-column:3}
   #generateBtn{position:sticky;bottom:0}
   .controlfield{display:grid;grid-template-rows:12px 36px;gap:6px;align-items:center;min-width:0}
-  .qualityfield,.sizefield{width:max-content}.aspectfield{width:126px}.thinkingfield{width:138px}
+  .qualityfield,.sizefield{width:max-content}.aspectfield{width:126px}.thinkingfield{width:max-content}
   .toplbl{font-size:10px;line-height:12px;color:var(--control-sub);text-transform:uppercase;letter-spacing:.65px;font-weight:600}
   .segctl{display:grid;grid-template-columns:repeat(var(--segments),64px);gap:2px;width:max-content;height:36px;padding:3px;background:var(--btn);border:1px solid var(--btnb);border-radius:8px}
   .segopt{width:64px;height:28px;padding:0 8px;border:0;border-radius:5px;background:transparent;color:var(--control-sub);font:inherit;font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap}
@@ -626,6 +735,20 @@ PAGE = r"""<!doctype html>
   .job img.g{aspect-ratio:1/1;object-fit:contain}
   .srcthumb{width:100%;border-radius:6px;display:block;cursor:pointer;background:#fff;border:1px solid var(--border)}
   .srcthumb:hover{border-color:var(--accent)}
+  .visionbar,.layerbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 8px;background:var(--panel);border:1px solid var(--border);border-radius:8px}
+  .vbtn{background:var(--card);border:1px solid var(--btnb);color:var(--text);padding:4px 9px;border-radius:6px;font-size:11px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+  .vbtn:hover:not(:disabled){border-color:var(--accent)}
+  .vbtn:disabled{opacity:.42;cursor:not-allowed}
+  .vbtn.on{border:1.5px solid var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--card))}
+  .layerchip{display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:6px;font-size:11px;background:var(--card);border:1px solid var(--btnb);color:var(--text);cursor:pointer}
+  .layerchip.sel{border:1.5px solid var(--accent)}
+  .layerchip.off{border-style:dashed;opacity:.55;text-decoration:line-through}
+  .exdrawer{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;padding:8px;background:var(--panel);border:1px solid var(--border);border-radius:10px}
+  .exslot{display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;min-height:76px;padding:6px;border:1.5px dashed var(--btnb);border-radius:8px;background:var(--card);text-align:center;font-size:11px;color:var(--sub);cursor:pointer;position:relative;overflow:hidden}
+  .exslot.filled{border-style:solid;border-color:var(--accent)}
+  .exslot img{max-height:66px;max-width:100%;border-radius:4px;display:block}
+  .microbtn{background:var(--btn);border:1px solid var(--btnb);color:var(--text);padding:2px 6px;border-radius:5px;font-size:10px;cursor:pointer;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center;gap:3px}
+  .microbtn:hover{border-color:var(--accent)}
 </style></head>
 <body><div id="app"></div>
 <script>
@@ -639,14 +762,15 @@ const BOOT = /*__BOOT__*/;
     prompt: BOOT.defaultPrompt, promptExpanded:false,
     model: BOOT.defaultModel, quality:"medium", resolution:"1K", aspect:"auto", thinking:"minimal",
     tool:"pen", color:"#FF3B30", customColor:"#8E24AA", brushLevel:2,
-    strokes:[], items:[], selectedId:null,
+    strokes:[], maskStrokes:[], items:[], selectedId:null,
+    exampleOpen:false, exampleBefore:null, exampleAfter:null,
     view:{x:0,y:0,s:1},
     jobs:[], splitPct:50, trayCollapsed:false, srcCollapsed:false,
     trayScope:"session", trayView:"list", historyItems:[], historyError:"",
     lightbox:null, shortcutsOpen:false, dragActive:false, controlsCollapsed:false,
     sizeControlKey:""
   };
-  let _jid=0, _iid=0; const IMGS={}; let cv=null, off=null, cur=null;
+  let _jid=0, _iid=0; const IMGS={}; let cv=null, off=null, maskOff=null, maskPat=null, cur=null;
   let drawing=false, deleting=false, panning=null, movingId=null, moveOff=null, ro=null, cvSize=null;
   const $ = (id)=>document.getElementById(id);
   const esc = (s)=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -683,6 +807,7 @@ const BOOT = /*__BOOT__*/;
         <div id="studiogrid" style="flex:1;display:grid;gap:10px;min-height:0;min-width:0">
           <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0">
             <div id="toolbar" style="display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;row-gap:8px"></div>
+            <div id="layerbar" hidden></div>
             <div id="cvwrap" style="position:relative;background:#fff;border:2px solid var(--border);border-radius:8px;overflow:hidden;flex:1;min-height:340px">
               <canvas id="cv" style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair"></canvas>
               <div style="position:absolute;bottom:12px;right:12px;display:flex;gap:2px" class="card">
@@ -697,6 +822,7 @@ const BOOT = /*__BOOT__*/;
                 <div class="sub" style="font-size:12px;color:var(--faint);max-width:360px;line-height:1.5">scroll to pan · ⌘/ctrl-scroll to zoom · move tool (V) to drag images</div>
               </div>
             </div>
+            <div id="visionbar" hidden></div>
             <div id="promptbox" style="display:flex;flex-direction:column;gap:4px"></div>
             <button id="generateBtn" data-act="generate" style="background:var(--accent);border:none;color:#fff;font-size:15px;font-weight:600;padding:12px;border-radius:10px;cursor:pointer;box-shadow:0 4px 14px rgba(76,175,80,.25)">⚡ Generate <span id="costtext" style="font-weight:400;opacity:.85;font-size:13px"></span></button>
           </div>
@@ -716,9 +842,9 @@ const BOOT = /*__BOOT__*/;
     wrap.addEventListener("dragover", e=>{e.preventDefault(); if(!S.dragActive){S.dragActive=true; wrap.style.borderColor="var(--accent)"; wrap.style.borderStyle="dashed";}});
     wrap.addEventListener("dragleave", ()=>{S.dragActive=false; wrap.style.borderColor="var(--border)"; wrap.style.borderStyle="solid";});
     wrap.addEventListener("drop", onDrop);
-    $("modelSel").addEventListener("change", e=>{ S.model=e.target.value; renderTopbar(); renderCost(); });
+    $("modelSel").addEventListener("change", e=>{ S.model=e.target.value; if(!(MM[S.model]||{}).maskEdit&&S.tool==="mask")setTool("move"); renderTopbar(); renderToolbar(); renderVisionBar(); renderCost(); });
     ro = new ResizeObserver(sizeCanvas); ro.observe(cv);
-    renderTopbar(); renderToolbar(); renderPrompt(); renderCost(); renderTray(); renderSrc(); renderGrid();
+    renderTopbar(); renderToolbar(); renderLayers(); renderVisionBar(); renderPrompt(); renderCost(); renderTray(); renderSrc(); renderGrid();
     sizeCanvas();
   }
 
@@ -802,13 +928,21 @@ const BOOT = /*__BOOT__*/;
     restoreControlFocus(focusSnapshot);
   }
   function renderToolbar(){
+    const meta=MM[S.model]||{};
     const tool=(t,svg,title)=>`<button class="tbtn ${S.tool===t?'on':''}" data-act="tool" data-tool="${t}" title="${title}">${svg}</button>`;
     const sw = SWATCHES.map(c=>`<button data-act="swatch" data-color="${c}" title="${c}" style="width:22px;height:22px;border-radius:50%;background:${c};border:2px solid ${(S.color===c&&S.tool==='pen')?'var(--text)':'var(--border)'};cursor:pointer;padding:0"></button>`).join("");
     const customSel = (S.tool==='pen'&&S.color===S.customColor);
+    const maskBtn = meta.maskEdit
+      ? tool("mask",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="4 3"/><circle cx="12" cy="12" r="4" fill="currentColor" fill-opacity=".35"/></svg>',"Mask brush (M) — paint exact edit region (white on binary mask)")
+      : "";
+    const maskBadge = S.maskStrokes.length
+      ? `<span style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border:1.5px dashed #d97706;border-radius:999px;font-size:11px;color:var(--text)">Mask active <button data-act="clearMask" title="Clear mask strokes" style="background:none;border:none;color:var(--sub);cursor:pointer;padding:0;font-size:11px">✕</button></span>`
+      : "";
     $("toolbar").innerHTML = `
       <div class="grp">
         ${tool("move",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>',"Move / select (V)")}
         ${tool("pen",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',"Pen (P)")}
+        ${maskBtn}
         ${tool("eraser",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>',"Eraser (E)")}
         ${tool("strokeDel",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/></svg>',"Trace eraser (D) — delete a whole stroke")}
       </div>
@@ -821,16 +955,46 @@ const BOOT = /*__BOOT__*/;
       </div>
       <div class="grp" style="align-items:center;gap:2px">
         <button class="icon" style="width:24px;height:28px;font-size:14px;opacity:${S.brushLevel===0?.3:1}" data-act="brushDown" title="Thinner ([)">−</button>
-        <span title="Brush ${S.brushLevel+1}/5" style="display:inline-block;width:20px;height:20px;position:relative"><span style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:${BRUSH_DOT[S.brushLevel]}px;height:${BRUSH_DOT[S.brushLevel]}px;border-radius:50%;background:${S.color}"></span></span>
+        <span title="Brush ${S.brushLevel+1}/5" style="display:inline-block;width:20px;height:20px;position:relative"><span style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:${BRUSH_DOT[S.brushLevel]}px;height:${BRUSH_DOT[S.brushLevel]}px;border-radius:50%;background:${S.tool==='mask'?'#d97706':S.color}"></span></span>
         <button class="icon" style="width:24px;height:28px;font-size:14px;opacity:${S.brushLevel===4?.3:1}" data-act="brushUp" title="Thicker (])">＋</button>
       </div>
       <div class="grp">
         <button class="tbtn" data-act="undo" title="Undo (⌘Z)">↩</button>
         <button class="tbtn" data-act="clear" title="Clear canvas">✕</button>
       </div>
+      ${maskBadge}
       <span style="flex:1"></span>
       ${S.selectedId!=null?'<button data-act="removeSel" title="Remove selected image (Delete)" style="background:none;border:none;color:var(--sub);font-size:11px;cursor:pointer">✕ remove selected image</button>':''}`;
     cv.style.cursor = S.tool==="move" ? "default" : "crosshair";
+  }
+  function renderLayers(){
+    const bar=$("layerbar"); if(!bar)return;
+    if(S.items.length<2){ bar.hidden=true; bar.innerHTML=""; return; }
+    bar.hidden=false;
+    bar.className="layerbar";
+    const chips=S.items.map((it,i)=>{
+      const label=it.name||("Layer "+i);
+      const cls=`layerchip ${S.selectedId===it.id?'sel':''} ${it.hidden?'off':''}`;
+      return `<span class="${cls}" data-act="selectLayer" data-id="${it.id}"><button type="button" class="icon" style="width:16px;height:16px;font-size:11px" data-act="toggleLayer" data-id="${it.id}" title="${it.hidden?'Show layer':'Hide layer'}">${it.hidden?'○':'●'}</button><span>${esc(label)}</span></span>`;
+    }).join("");
+    bar.innerHTML=`<span style="font-size:10px;color:var(--sub);text-transform:uppercase;letter-spacing:.6px;font-weight:600">Layers</span>${chips}<span style="flex:1"></span><button type="button" class="microbtn" data-act="exportCanvas" title="Download recomposed canvas as PNG ($0)">⬇ Export PNG</button>`;
+  }
+  function renderVisionBar(){
+    const bar=$("visionbar"); if(!bar)return;
+    const meta=MM[S.model]||{};
+    const hasImg=hasContent();
+    const btns=[];
+    if(meta.transparent) btns.push(`<button type="button" class="vbtn" data-act="visionCutout" ${hasImg?'':'disabled'} title="Lift subject onto transparent RGBA PNG (--transparent)">Cutout RGBA</button>`);
+    if(meta.transparent) btns.push(`<button type="button" class="vbtn" data-act="visionLayers" ${hasImg?'':'disabled'} title="Decompose scene into inpainted background + transparent RGBA layers">Split Layers</button>`);
+    if(meta.svgLayering) btns.push(`<button type="button" class="vbtn" data-act="visionSvg" ${hasImg?'':'disabled'} title="Convert canvas to editable layered SVG with live text (--svg)">Export SVG</button>`);
+    const ups=meta.upscaleResolutions||[];
+    if(ups.includes("2K")) btns.push(`<button type="button" class="vbtn" data-act="visionUpscale" data-res="2K" ${hasImg?'':'disabled'} title="Direct 2K upscale (0 thinking tokens)">Upscale 2K</button>`);
+    if(ups.includes("4K")) btns.push(`<button type="button" class="vbtn" data-act="visionUpscale" data-res="4K" ${hasImg?'':'disabled'} title="Direct 4K upscale (0 thinking tokens)">Upscale 4K</button>`);
+    if(hasImg && S.items.length<2) btns.push(`<button type="button" class="vbtn" data-act="exportCanvas" title="Download current canvas as PNG ($0)">⬇ Export PNG</button>`);
+    if(!btns.length){ bar.hidden=true; bar.innerHTML=""; return; }
+    bar.hidden=false;
+    bar.className="visionbar";
+    bar.innerHTML=`<span style="font-size:10px;color:var(--sub);text-transform:uppercase;letter-spacing:.6px;font-weight:600">Vision</span>${btns.join("")}`;
   }
   function renderPrompt(){
     const starters=(BOOT.promptStarters||[]).map((p,i)=>{
@@ -838,11 +1002,35 @@ const BOOT = /*__BOOT__*/;
       return `<button class="promptchip ${active?'on':''}" data-act="promptStarter" data-idx="${i}" title="Use this prompt starter" style="background:var(--btn);border:1px solid var(--btnb);color:var(--text);padding:4px 10px;border-radius:999px;font-size:11px;cursor:pointer">${esc(p.label)}</button>`;
     }).join("");
     const defaultActive=S.prompt===BOOT.defaultPrompt;
+    const exActive=Boolean(S.exampleBefore&&S.exampleAfter);
+    const exBtnLabel=exActive?"✓ 1-shot pair active":(S.exampleOpen?"▴ 1-shot pair":"▸ 1-shot pair");
+    const exSlot=(side,val)=>{
+      const filled=Boolean(val);
+      return `<label class="exslot ${filled?'filled':''}" data-ex-drop="${side}" title="Click to choose or drop an image as ${side}">${filled?`<img src="${esc(val)}"><span style="font-size:10px">${side}</span>`:`<strong>${side}</strong><span>drop or click</span>`}<input type="file" accept="image/*" data-act="exFile" data-side="${side}" style="display:none"></label>`;
+    };
+    const exDrawer=S.exampleOpen?`<div class="exdrawer">${exSlot("Before",S.exampleBefore)}<div style="display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;color:var(--sub)"><span>→</span>${(S.exampleBefore||S.exampleAfter)?'<button type="button" class="microbtn" data-act="clearExample">Clear</button>':''}</div>${exSlot("After",S.exampleAfter)}</div>`:"";
     $("promptbox").innerHTML = `
-      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><button data-act="togglePrompt" style="background:none;border:none;color:var(--sub);font-size:12px;cursor:pointer;padding:0;text-align:left;margin-right:4px">${S.promptExpanded?"▴ hide prompt":"▸ view or edit prompt"}</button><span style="font-size:10px;color:var(--faint);text-transform:uppercase;letter-spacing:.5px">Start with</span>${starters}<button class="promptchip ${defaultActive?'on':''}" data-act="promptDefault" title="Restore the default annotation instructions" style="background:var(--btn);border:1px solid var(--btnb);color:var(--text);padding:4px 10px;border-radius:999px;font-size:11px;cursor:pointer">Default</button></div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><button data-act="togglePrompt" style="background:none;border:none;color:var(--sub);font-size:12px;cursor:pointer;padding:0;text-align:left;margin-right:4px">${S.promptExpanded?"▴ hide prompt":"▸ view or edit prompt"}</button><button type="button" class="promptchip ${exActive?'on':''}" data-act="toggleExample" title="Pass a completed Before → After image pair as a 1-shot visual example" style="background:var(--btn);border:1px solid var(--btnb);color:var(--text);padding:4px 10px;border-radius:999px;font-size:11px;cursor:pointer">${exBtnLabel}</button><span style="font-size:10px;color:var(--faint);text-transform:uppercase;letter-spacing:.5px">Start with</span>${starters}<button class="promptchip ${defaultActive?'on':''}" data-act="promptDefault" title="Restore the default annotation instructions" style="background:var(--btn);border:1px solid var(--btnb);color:var(--text);padding:4px 10px;border-radius:999px;font-size:11px;cursor:pointer">Default</button></div>
+      ${exDrawer}
       ${S.promptExpanded?`<textarea id="promptta" rows="5" spellcheck="false" placeholder="Describe the image you want…" style="background:var(--panel);border:1px solid var(--border);border-radius:12px;color:var(--text);font-size:13px;line-height:1.6;padding:9px 14px;font-family:inherit;width:100%;resize:vertical">${esc(S.prompt)}</textarea>`:""}`;
     const ta = $("promptta");
     if (ta) ta.addEventListener("input", e=>{ S.prompt = e.target.value; updatePromptChipState(); });
+    for(const slot of document.querySelectorAll("[data-ex-drop]")){
+      slot.addEventListener("dragover", e=>{e.preventDefault();});
+      slot.addEventListener("drop", e=>{
+        e.preventDefault(); e.stopPropagation();
+        const side=slot.dataset.exDrop;
+        const url=e.dataTransfer&&(e.dataTransfer.getData("text/plain")||e.dataTransfer.getData("text/uri-list"));
+        if(url&&(url.indexOf("data:image/")===0||url.indexOf("/gen/")===0||url.indexOf("/src/")===0)){setExample(side,url);return;}
+        const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];
+        if(f&&f.type.startsWith("image/")){const rd=new FileReader();rd.onload=()=>setExample(side,rd.result);rd.readAsDataURL(f);}
+      });
+    }
+  }
+  function setExample(side,url){
+    if(side==="Before")S.exampleBefore=url; else S.exampleAfter=url;
+    S.exampleOpen=true; renderPrompt();
+    toast("1-shot "+side+" set");
   }
   function updatePromptChipState(){
     for(const button of document.querySelectorAll('[data-act="promptStarter"]')){
@@ -873,7 +1061,7 @@ const BOOT = /*__BOOT__*/;
       col.innerHTML = `<button class="card" data-act="toggleSrc" title="Show source images" style="width:44px;display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 0;color:var(--sub);cursor:pointer;border:1px solid var(--border)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg><span style="writing-mode:vertical-rl;font-size:12px;font-weight:600;color:var(--text)">Sources · ${BOOT.sources.length}</span></button>`;
       return;
     }
-    const thumbs = BOOT.sources.map(s=>`<div><img class="srcthumb" src="/src/${s.idx}" title="Click to load · drag onto canvas" data-act="srcLoad" data-drag="src" data-idx="${s.idx}" draggable="true"><div style="font-size:10px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px">${esc(s.name)}</div></div>`).join("");
+    const thumbs = BOOT.sources.map(s=>`<div><img class="srcthumb" src="/src/${s.idx}" title="Click to load · drag onto canvas" data-act="srcLoad" data-drag="src" data-idx="${s.idx}" draggable="true"><div style="display:flex;align-items:center;gap:3px;margin-top:2px"><span style="font-size:10px;color:var(--sub);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.name)}</span><button type="button" class="microbtn" data-act="setEx" data-side="Before" data-url="/src/${s.idx}" title="Use as 1-shot Before">B</button><button type="button" class="microbtn" data-act="setEx" data-side="After" data-url="/src/${s.idx}" title="Use as 1-shot After">A</button></div></div>`).join("");
     col.innerHTML = `<div style="width:158px;display:flex;flex-direction:column;gap:8px;min-height:0">
       <div style="display:flex;align-items:center;gap:6px">
         <span style="font-size:13px;font-weight:600;flex:1">Sources</span>
@@ -891,18 +1079,8 @@ const BOOT = /*__BOOT__*/;
   // history. Disk already holds completed session outputs, so drop done jobs to dedup.
   function trayItems(){
     const jobs=S.jobs.slice().sort((a,b)=>b.createdAt-a.createdAt);
-    if(S.trayScope==="session"){
-      const out=[];
-      for(const j of jobs){
-        if(j.status==="done"&&j.layers&&j.layers.length>1){
-          for(const lf of j.layers)
-            out.push({status:j.status,id:j.id,url:lf.url,fileName:lf.fileName,model:j.model,elapsed:j.elapsed,error:j.error,session:true});
-        } else {
-          out.push({status:j.status,id:j.id,url:j.resultUrl,fileName:j.fileName,model:j.model,elapsed:j.elapsed,error:j.error,session:true});
-        }
-      }
-      return out;
-    }
+    if(S.trayScope==="session")
+      return jobs.map(j=>({status:j.status,id:j.id,url:j.resultUrl,fileName:j.fileName,model:j.model,elapsed:j.elapsed,error:j.error,svgUrl:j.svgUrl,layers:j.layers,session:true}));
     const live=jobs.filter(j=>j.status!=="done").map(j=>({status:j.status,id:j.id,model:j.model,elapsed:j.elapsed,error:j.error,session:true}));
     const hist=(S.historyItems||[]).map(h=>({status:"done",url:h.url,fileName:h.name,model:h.model,time:h.time,session:false}));
     return live.concat(hist);
@@ -920,7 +1098,12 @@ const BOOT = /*__BOOT__*/;
   function thumb(i,grid){ return `<img class="${grid?'g':''}" src="${esc(i.url)}" data-act="open" data-url="${esc(i.url)}" data-drag="img" draggable="true" title="${esc(i.fileName||'')} — click to enlarge · drag onto canvas">`; }
   function tweakBtn(i,compact){ return `<button data-act="tweak" data-url="${esc(i.url)}" title="Put on canvas to annotate" style="background:var(--btn);border:1px solid var(--btnb);color:var(--text);${compact?'width:22px;height:20px;padding:0':'padding:4px 12px'};font-size:11px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0">✎${compact?'':' Tweak'}</button>`; }
   function doneListCard(i){
-    return `<div class="card job" style="padding:10px"><div style="display:flex;flex-direction:column;gap:8px">${thumb(i)}<div style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--sub)">${i.session?'<span style="color:var(--accent)">✓ saved</span>':''}<span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(i.fileName||"")}</span><span style="white-space:nowrap">${rightMeta(i)}</span>${tweakBtn(i,false)}</div></div></div>`;
+    const extras=[];
+    if(i.svgUrl) extras.push(`<a class="microbtn" href="${esc(i.svgUrl)}" download="${esc(i.fileName||'diagram.svg')}" title="Download editable layered SVG">⬇ SVG</a>`);
+    if(i.layers&&i.layers.length>1) extras.push(`<button type="button" class="microbtn" data-act="loadLayers" data-id="${esc(i.id)}" title="Load all ${i.layers.length} layers stacked onto canvas">⧉ Load ${i.layers.length} layers</button>`);
+    extras.push(`<button type="button" class="microbtn" data-act="setEx" data-side="Before" data-url="${esc(i.url)}" title="Set as 1-shot Before">B</button>`);
+    extras.push(`<button type="button" class="microbtn" data-act="setEx" data-side="After" data-url="${esc(i.url)}" title="Set as 1-shot After">A</button>`);
+    return `<div class="card job" style="padding:10px"><div style="display:flex;flex-direction:column;gap:8px">${thumb(i)}<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--sub)">${i.session?'<span style="color:var(--accent)">✓ saved</span>':''}<span style="flex:1;min-width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(i.fileName||"")}</span><span style="white-space:nowrap">${rightMeta(i)}</span>${extras.join("")}${tweakBtn(i,false)}</div></div></div>`;
   }
   function doneGridCard(i){
     // Single-line footer — the file names are opaque ids, so we skip them in grid (still on
@@ -970,7 +1153,7 @@ const BOOT = /*__BOOT__*/;
     const parts=[];
     if (S.toast) parts.push(`<div style="position:fixed;bottom:20px;right:20px;background:var(--accent);color:#fff;padding:12px 24px;border-radius:8px;z-index:1000;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.4);animation:toastin .25s ease">✓ ${esc(S.toast)}</div>`);
     if (S.shortcutsOpen){
-      const rows=[["V","move / select"],["P","pen"],["E","eraser"],["D","trace eraser — delete a stroke"],["[ ]","brush size"],["⌘Z","undo"],["delete","remove selected image"],["scroll","pan"],["⌘/ctrl-scroll","zoom at cursor"],["0","reset zoom"],["F","fit content"],["?","this sheet"]];
+      const rows=[["V","move / select"],["P","pen"],["M","mask brush (NB3 binary mask)"],["E","eraser"],["D","trace eraser — delete a stroke"],["[ ]","brush size"],["⌘Z","undo"],["delete","remove selected image"],["scroll","pan"],["⌘/ctrl-scroll","zoom at cursor"],["0","reset zoom"],["F","fit content"],["?","this sheet"]];
       parts.push(`<div data-act="closeShortcuts" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:950;display:flex;align-items:center;justify-content:center"><div class="card" style="padding:20px 24px;min-width:340px"><div style="display:flex;align-items:center;gap:10px;margin-bottom:14px"><span style="font-size:14px;font-weight:600;flex:1">Keyboard shortcuts</span><span style="font-size:11px;color:var(--faint)">? toggle · esc close</span></div><div style="display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:13px">${rows.map(r=>`<span style="background:var(--btn);border:1px solid var(--btnb);border-radius:5px;padding:2px 8px;font-family:ui-monospace,Menlo,monospace;text-align:center">${esc(r[0])}</span><span style="color:var(--sub);align-self:center">${esc(r[1])}</span>`).join("")}</div></div></div>`);
     }
     if (S.lightbox) parts.push(`<div data-act="closeLightbox" style="position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:900;display:flex;align-items:center;justify-content:center;cursor:zoom-out"><div style="width:82vw;height:82vh;border-radius:12px;background:#fff url('${S.lightbox}') center/contain no-repeat;box-shadow:0 24px 64px rgba(0,0,0,.6)"></div></div>`);
@@ -1045,7 +1228,7 @@ const BOOT = /*__BOOT__*/;
   }
   function contentBounds(){
     let x1=Infinity,y1=Infinity,x2=-Infinity,y2=-Infinity;
-    for(const it of S.items){x1=Math.min(x1,it.x);y1=Math.min(y1,it.y);x2=Math.max(x2,it.x+it.w);y2=Math.max(y2,it.y+it.h);}
+    for(const it of S.items){if(it.hidden)continue;x1=Math.min(x1,it.x);y1=Math.min(y1,it.y);x2=Math.max(x2,it.x+it.w);y2=Math.max(y2,it.y+it.h);}
     // Expand strokes by their radius so edge marks aren't clipped and a perfectly
     // vertical/horizontal stroke still has non-zero extent (won't read as empty).
     for(const st of S.strokes) if(!st.erase){const r=Math.max(1,st.size); for(const p of st.pts){x1=Math.min(x1,p[0]-r);y1=Math.min(y1,p[1]-r);x2=Math.max(x2,p[0]+r);y2=Math.max(y2,p[1]+r);}}
@@ -1061,19 +1244,24 @@ const BOOT = /*__BOOT__*/;
   }
   function updateZoom(){ const z=$("zoompct"); if(z) z.textContent=Math.round(S.view.s*100)+"%"; }
   function toWorld(e){ const r=cv.getBoundingClientRect(), v=S.view; return [((e.clientX-r.left)-v.x)/v.s, ((e.clientY-r.top)-v.y)/v.s]; }
-  function hitItem(p){ for(let i=S.items.length-1;i>=0;i--){const it=S.items[i]; if(p[0]>=it.x&&p[0]<=it.x+it.w&&p[1]>=it.y&&p[1]<=it.y+it.h) return it;} return null; }
+  function hitItem(p){ for(let i=S.items.length-1;i>=0;i--){const it=S.items[i]; if(!it.hidden&&p[0]>=it.x&&p[0]<=it.x+it.w&&p[1]>=it.y&&p[1]<=it.y+it.h) return it;} return null; }
   function distToStroke(p,st){ let best=Infinity; const pts=st.pts; for(let i=0;i<pts.length-1;i++){const[x1,y1]=pts[i],[x2,y2]=pts[i+1],dx=x2-x1,dy=y2-y1,L2=dx*dx+dy*dy; let t=L2?((p[0]-x1)*dx+(p[1]-y1)*dy)/L2:0; t=Math.max(0,Math.min(1,t)); const ex=x1+dx*t-p[0],ey=y1+dy*t-p[1]; best=Math.min(best,ex*ex+ey*ey);} return Math.sqrt(best); }
   function deleteAt(p){ const thr=12/S.view.s; const i=S.strokes.findIndex(st=>!st.erase&&distToStroke(p,st)<=Math.max(thr,st.size*2)); if(i>=0){S.strokes.splice(i,1);redraw();} }
   function pdown(e){
     e.target.setPointerCapture(e.pointerId); const p=toWorld(e), v=S.view;
     if(e.button===1||S.tool==="move"){
       const it=e.button===1?null:hitItem(p);
-      if(it){movingId=it.id;moveOff=[p[0]-it.x,p[1]-it.y]; if(S.selectedId!==it.id){S.selectedId=it.id;renderToolbar();redraw();}}
-      else {panning={sx:e.clientX,sy:e.clientY,vx:v.x,vy:v.y}; if(S.selectedId!=null){S.selectedId=null;renderToolbar();redraw();}}
+      if(it){movingId=it.id;moveOff=[p[0]-it.x,p[1]-it.y]; if(S.selectedId!==it.id){S.selectedId=it.id;renderToolbar();renderLayers();redraw();}}
+      else {panning={sx:e.clientX,sy:e.clientY,vx:v.x,vy:v.y}; if(S.selectedId!=null){S.selectedId=null;renderToolbar();renderLayers();redraw();}}
       return;
     }
     if(S.tool==="strokeDel"){deleting=true;deleteAt(p);return;}
-    drawing=true; cur={color:S.color,size:BRUSH_PX[S.brushLevel],erase:S.tool==="eraser",pts:[p]};
+    drawing=true;
+    if(S.tool==="mask"){
+      cur={mask:true,size:BRUSH_PX[S.brushLevel]*4,pts:[p]};
+    } else {
+      cur={color:S.color,size:BRUSH_PX[S.brushLevel],erase:S.tool==="eraser",pts:[p]};
+    }
     hideHint();
   }
   function pmove(e){
@@ -1082,45 +1270,100 @@ const BOOT = /*__BOOT__*/;
     if(deleting){deleteAt(toWorld(e));return;}
     if(!drawing||!cur)return; cur.pts.push(toWorld(e)); redraw();
   }
-  function pup(){ panning=null;movingId=null; if(deleting){deleting=false;return;} if(!drawing||!cur)return; drawing=false; const c=cur; cur=null; if(c.pts.length<2)c.pts.push([c.pts[0][0]+.5,c.pts[0][1]+.5]); S.strokes.push(c); redraw(); }
+  function pup(){ panning=null;movingId=null; if(deleting){deleting=false;return;} if(!drawing||!cur)return; drawing=false; const c=cur; cur=null; if(c.pts.length<2)c.pts.push([c.pts[0][0]+.5,c.pts[0][1]+.5]); if(c.mask){S.maskStrokes.push(c);renderToolbar();} else {S.strokes.push(c);renderVisionBar();} redraw(); }
   function applyStroke(ctx,st){ ctx.globalCompositeOperation=st.erase?"destination-out":"source-over"; ctx.strokeStyle=st.color; ctx.lineWidth=st.erase?st.size*3:st.size; ctx.lineCap="round"; ctx.lineJoin="round"; }
   function strokePath(ctx,st){ ctx.beginPath(); ctx.moveTo(st.pts[0][0],st.pts[0][1]); for(let i=1;i<st.pts.length;i++)ctx.lineTo(st.pts[i][0],st.pts[i][1]); ctx.stroke(); }
+  function maskHatchPattern(ctx){
+    if(maskPat)return maskPat;
+    const p=document.createElement("canvas"); p.width=12; p.height=12;
+    const pc=p.getContext("2d");
+    pc.fillStyle="rgba(217,119,6,0.34)"; pc.fillRect(0,0,12,12);
+    pc.strokeStyle="rgba(180,83,9,0.72)"; pc.lineWidth=2;
+    pc.beginPath(); pc.moveTo(0,12); pc.lineTo(12,0); pc.stroke();
+    maskPat=ctx.createPattern(p,"repeat");
+    return maskPat;
+  }
   function redraw(){
     if(!cv)return; const ctx=cv.getContext("2d"), dpr=window.devicePixelRatio||1, v=S.view;
     ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle="#fff"; ctx.fillRect(0,0,cv.width,cv.height);
     const step=28*v.s*dpr;
     if(step>9){ctx.fillStyle="rgba(0,0,0,0.07)"; const ox=((v.x*dpr)%step+step)%step, oy=((v.y*dpr)%step+step)%step; for(let x=ox;x<cv.width;x+=step)for(let y=oy;y<cv.height;y+=step)ctx.fillRect(x,y,2,2);}
     ctx.setTransform(dpr*v.s,0,0,dpr*v.s,dpr*v.x,dpr*v.y);
-    for(const it of S.items){const img=IMGS[it.id]; if(img)ctx.drawImage(img,it.x,it.y,it.w,it.h);}
+    for(const it of S.items){if(it.hidden)continue;const img=IMGS[it.id]; if(img)ctx.drawImage(img,it.x,it.y,it.w,it.h);}
     if(!off)off=document.createElement("canvas");
     if(off.width!==cv.width||off.height!==cv.height){off.width=cv.width;off.height=cv.height;}
     const octx=off.getContext("2d"); octx.setTransform(1,0,0,1,0,0); octx.clearRect(0,0,off.width,off.height);
     octx.setTransform(dpr*v.s,0,0,dpr*v.s,dpr*v.x,dpr*v.y);
-    const all=cur?S.strokes.concat([cur]):S.strokes;
+    const all=(cur&&!cur.mask)?S.strokes.concat([cur]):S.strokes;
     for(const st of all){applyStroke(octx,st);strokePath(octx,st);}
     octx.globalCompositeOperation="source-over";
     ctx.setTransform(1,0,0,1,0,0); ctx.drawImage(off,0,0);
-    const sel=S.items.find(it=>it.id===S.selectedId);
+    // Draw hatched binary-mask preview overlay on top of the canvas (never flattened into the base image).
+    const allMask=(cur&&cur.mask)?S.maskStrokes.concat([cur]):S.maskStrokes;
+    if(allMask.length){
+      if(!maskOff)maskOff=document.createElement("canvas");
+      if(maskOff.width!==cv.width||maskOff.height!==cv.height){maskOff.width=cv.width;maskOff.height=cv.height;}
+      const mctx=maskOff.getContext("2d"); mctx.setTransform(1,0,0,1,0,0); mctx.clearRect(0,0,maskOff.width,maskOff.height);
+      mctx.setTransform(dpr*v.s,0,0,dpr*v.s,dpr*v.x,dpr*v.y);
+      mctx.strokeStyle="#fff"; mctx.lineCap="round"; mctx.lineJoin="round";
+      for(const ms of allMask){mctx.lineWidth=ms.size;strokePath(mctx,ms);}
+      mctx.globalCompositeOperation="source-in";
+      mctx.setTransform(1,0,0,1,0,0);
+      mctx.fillStyle=maskHatchPattern(mctx); mctx.fillRect(0,0,maskOff.width,maskOff.height);
+      mctx.globalCompositeOperation="source-over";
+      ctx.setTransform(1,0,0,1,0,0); ctx.drawImage(maskOff,0,0);
+    }
+    const sel=S.items.find(it=>it.id===S.selectedId&&!it.hidden);
     if(sel){ctx.setTransform(dpr*v.s,0,0,dpr*v.s,dpr*v.x,dpr*v.y);ctx.strokeStyle="#4CAF50";ctx.lineWidth=1.5/v.s;ctx.setLineDash([6/v.s,4/v.s]);ctx.strokeRect(sel.x,sel.y,sel.w,sel.h);ctx.setLineDash([]);ctx.setTransform(1,0,0,1,0,0);}
     if(sizeControlKey()!==S.sizeControlKey)renderTopbar();
     renderCost();  // aspect can change the OpenAI estimate and valid size points
   }
   function hideHint(){ const h=$("hint"); if(h&&(S.items.length||S.strokes.length||cur)) h.style.display="none"; }
   // Drawing tools drop the image selection, so Backspace in Pen mode can't delete the photo.
-  function setTool(t){ S.tool=t; if(t!=="move")S.selectedId=null; renderToolbar(); redraw(); }
+  function setTool(t){ S.tool=t; if(t!=="move")S.selectedId=null; renderToolbar(); renderLayers(); redraw(); }
 
   // ---------- images ----------
-  function addImage(url, at, fit){
+  function addImage(url, at, fit, opts){
     const img=new Image();
     img.onload=()=>{
       const id=++_iid; IMGS[id]=img;
       let w=img.naturalWidth,h=img.naturalHeight; const sc=Math.min(1,640/Math.max(w,h)); w*=sc; h*=sc;
       let cx,cy;
       if(at){cx=at[0];cy=at[1];} else {const v=S.view; cx=cv?(cv.clientWidth/2-v.x)/v.s:0; cy=cv?(cv.clientHeight/2-v.y)/v.s:0;}
-      S.items.push({id,url,x:cx-w/2,y:cy-h/2,w,h}); S.selectedId=id; S.tool="move";
-      renderToolbar(); hideHint(); if(fit)zoomFit(); else redraw();
+      const x=(opts&&opts.x!=null)?opts.x:(cx-w/2), y=(opts&&opts.y!=null)?opts.y:(cy-h/2);
+      const iw=(opts&&opts.w!=null)?opts.w:w, ih=(opts&&opts.h!=null)?opts.h:h;
+      const name=(opts&&opts.name)||("Image "+id);
+      S.items.push({id,url,x,y,w:iw,h:ih,name,hidden:false}); S.selectedId=id; S.tool="move";
+      renderToolbar(); renderLayers(); renderVisionBar(); hideHint(); if(fit)zoomFit(); else redraw();
     };
     img.src=url;
+  }
+  function loadLayeredResult(jobId){
+    const job=S.jobs.find(j=>j.id===jobId);
+    if(!job||!job.layers||!job.layers.length)return;
+    if(hasContent()&&!confirm(`Replace the canvas with ${job.layers.length} decomposed layers? Your current canvas will be replaced.`))return;
+    S.strokes=[]; S.maskStrokes=[]; S.items=[]; S.selectedId=null;
+    const loaded=[];
+    let pending=job.layers.length;
+    job.layers.forEach((layer,idx)=>{
+      const img=new Image();
+      img.onload=()=>{
+        loaded[idx]={img,layer};
+        if(--pending===0){
+          const first=loaded[0].img;
+          let w=first.naturalWidth,h=first.naturalHeight; const sc=Math.min(1,640/Math.max(w,h)); w*=sc; h*=sc;
+          const x=-w/2, y=-h/2;
+          loaded.forEach((entry,i)=>{
+            const id=++_iid; IMGS[id]=entry.img;
+            S.items.push({id,url:entry.layer.url,x,y,w,h,name:i===0?"L0 Background":"L"+i+" Layer",hidden:false});
+          });
+          S.selectedId=S.items[S.items.length-1]?.id||null; S.tool="move";
+          renderToolbar(); renderLayers(); renderVisionBar(); hideHint(); zoomFit();
+          toast("Loaded "+loaded.length+" aligned layers — drag or hide them, then Export PNG");
+        }
+      };
+      img.src=layer.url;
+    });
   }
   function onDrop(e){
     e.preventDefault(); S.dragActive=false; const wrap=$("cvwrap"); wrap.style.borderColor="var(--border)"; wrap.style.borderStyle="solid";
@@ -1129,13 +1372,13 @@ const BOOT = /*__BOOT__*/;
     // Only same-origin/data URLs — cross-origin http images would taint the canvas and break toDataURL().
     if(url&&(url.indexOf("data:image/")===0||url.indexOf("/gen/")===0||url.indexOf("/src/")===0)){addImage(url,at);return;}
     const files=(e.dataTransfer&&e.dataTransfer.files)?Array.from(e.dataTransfer.files):[];
-    files.filter(f=>f.type.startsWith("image/")).forEach((f,i)=>{const rd=new FileReader();rd.onload=()=>addImage(rd.result,at?[at[0]+i*40,at[1]+i*40]:null);rd.readAsDataURL(f);});
+    files.filter(f=>f.type.startsWith("image/")).forEach((f,i)=>{const rd=new FileReader();rd.onload=()=>addImage(rd.result,at?[at[0]+i*40,at[1]+i*40]:null,false,{name:f.name});rd.readAsDataURL(f);});
   }
-  function hasContent(){ return S.items.length>0||S.strokes.length>0; }
+  function hasContent(){ return S.items.some(it=>!it.hidden)||S.strokes.length>0; }
   function loadSource(idx){
     const name=(BOOT.sources[idx]||{}).name||"this image";
     if(hasContent()&&!confirm(`Replace the canvas with ${name}? Your drawing will be lost.`))return;
-    S.strokes=[]; S.items=[]; S.selectedId=null; renderToolbar(); addImage("/src/"+idx,null,true);
+    S.strokes=[]; S.maskStrokes=[]; S.items=[]; S.selectedId=null; renderToolbar(); renderLayers(); addImage("/src/"+idx,null,true,{name});
   }
 
   const SERVER_UNREACHABLE = "Draw Studio server is no longer reachable. Relaunch `genimg draw`, then Retry.";
@@ -1151,36 +1394,80 @@ const BOOT = /*__BOOT__*/;
   }
 
   // ---------- flatten + generate ----------
-  function flatten(){
+  function flatten(opts){
     const b=contentBounds(); if(!b)return null;
-    const x1=b[0]-PAD, y1=b[1]-PAD;  // small white margin so strokes/diagrams aren't flush to the edge
-    const bw=Math.max(1,(b[2]-b[0])+PAD*2), bh=Math.max(1,(b[3]-b[1])+PAD*2);
-    const scale=Math.min(2048,Math.max(bw,bh)*2)/Math.max(bw,bh);
+    const pad=(opts&&opts.noPad)?0:PAD;
+    const x1=b[0]-pad, y1=b[1]-pad;
+    const bw=Math.max(1,(b[2]-b[0])+pad*2), bh=Math.max(1,(b[3]-b[1])+pad*2);
+    const maxEdge=(opts&&opts.maxEdge)||2048;
+    const scale=Math.min(maxEdge,Math.max(bw,bh)*2)/Math.max(bw,bh);
     const c=document.createElement("canvas"); c.width=Math.max(1,Math.round(bw*scale)); c.height=Math.max(1,Math.round(bh*scale));
     const ctx=c.getContext("2d"); ctx.fillStyle="#fff"; ctx.fillRect(0,0,c.width,c.height);
     ctx.setTransform(scale,0,0,scale,-x1*scale,-y1*scale);
-    for(const it of S.items){const img=IMGS[it.id]; if(img)ctx.drawImage(img,it.x,it.y,it.w,it.h);}
+    for(const it of S.items){if(it.hidden)continue;const img=IMGS[it.id]; if(img)ctx.drawImage(img,it.x,it.y,it.w,it.h);}
     const o=document.createElement("canvas"); o.width=c.width; o.height=c.height;
     const octx=o.getContext("2d"); octx.setTransform(scale,0,0,scale,-x1*scale,-y1*scale);
     for(const st of S.strokes){applyStroke(octx,st);strokePath(octx,st);}
     octx.globalCompositeOperation="source-over";
     ctx.setTransform(1,0,0,1,0,0); ctx.drawImage(o,0,0);
-    return {url:c.toDataURL("image/png"), w:c.width, h:c.height};
+    let maskUrl=null;
+    if(opts&&opts.includeMask&&S.maskStrokes.length){
+      const mc=document.createElement("canvas"); mc.width=c.width; mc.height=c.height;
+      const mctx=mc.getContext("2d"); mctx.fillStyle="#000"; mctx.fillRect(0,0,mc.width,mc.height);
+      mctx.setTransform(scale,0,0,scale,-x1*scale,-y1*scale);
+      mctx.strokeStyle="#fff"; mctx.lineCap="round"; mctx.lineJoin="round";
+      for(const ms of S.maskStrokes){mctx.lineWidth=ms.size;strokePath(mctx,ms);}
+      maskUrl=mc.toDataURL("image/png");
+    }
+    return {url:c.toDataURL("image/png"), maskUrl, w:c.width, h:c.height};
   }
-  async function generate(){
+  function exportCanvasPng(){
+    let flat=null;
+    try{ flat=flatten({noPad:S.items.length>0&&S.strokes.length===0}); }
+    catch(e){ toast("can't export canvas"); return; }
+    if(!flat){ toast("nothing on canvas to export"); return; }
+    const a=document.createElement("a"); a.href=flat.url; a.download="genimg-canvas.png"; a.click();
+    toast("Downloaded recomposed PNG ($0)");
+  }
+  async function generate(overrides){
     const meta=MM[S.model]||{};
     if(!meta.enabled){toast("Selected model is unavailable");return;}
+    const opts=overrides||{};
+    const wantMask=Boolean(!opts.upscale&&!opts.svg&&!opts.transparent&&!opts.noMask&&meta.maskEdit&&S.maskStrokes.length);
     let flat=null;
-    try{ flat=flatten(); }
+    try{ flat=flatten({includeMask:wantMask, maxEdge:wantMask?1920:2048, noPad:Boolean(opts.upscale||wantMask||opts.transparent||opts.svg||opts.noPad)}); }
     catch(e){ toast("can't export the canvas (a cross-origin image tainted it)"); return; }
-    if(!flat&&(!S.prompt.trim()||S.prompt===BOOT.defaultPrompt)){
+    const prompt=(opts.prompt!=null)?opts.prompt:S.prompt;
+    if(!opts.upscale&&!flat&&(!prompt.trim()||prompt===BOOT.defaultPrompt)){
       S.prompt=""; S.promptExpanded=true; renderPrompt();
       requestAnimationFrame(()=>$("promptta")?.focus());
       toast("Describe the first image to generate"); return;
     }
+    if((S.exampleBefore&&!S.exampleAfter)||(!S.exampleBefore&&S.exampleAfter)){
+      S.exampleOpen=true; renderPrompt();
+      toast("1-shot pair needs both Before and After images"); return;
+    }
+    const payload={
+      image:flat?flat.url:null,
+      prompt,
+      model:S.model,
+      quality:(meta.qualityOptions||[]).includes(S.quality)?S.quality:null,
+      resolution:(opts.resolution!=null)?opts.resolution:selectedResolution(),
+      aspect:S.aspect==="auto"?null:S.aspect,
+      thinking:(opts.thinking!=null)?opts.thinking:((meta.thinkingOptions||[]).includes(S.thinking)?S.thinking:null),
+      w:flat?flat.w:1024,
+      h:flat?flat.h:1024,
+    };
+    if(wantMask&&flat&&flat.maskUrl) payload.mask=flat.maskUrl;
+    if(opts.transparent) payload.transparent=true;
+    if(opts.svg) payload.svg=true;
+    if(opts.upscale) payload.upscale=true;
+    if(!opts.upscale&&!opts.noExamples&&S.exampleBefore&&S.exampleAfter){
+      payload.exampleBefore=S.exampleBefore;
+      payload.exampleAfter=S.exampleAfter;
+    }
     try{
-      const d=await apiJson("/generate",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({image:flat?flat.url:null,prompt:S.prompt,model:S.model,quality:(meta.qualityOptions||[]).includes(S.quality)?S.quality:null,resolution:selectedResolution(),aspect:S.aspect==="auto"?null:S.aspect,thinking:(meta.thinkingOptions||[]).includes(S.thinking)?S.thinking:null,w:flat?flat.w:1024,h:flat?flat.h:1024})});
+      const d=await apiJson("/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
       S.jobs.push({id:d.job_id,model:S.model,status:"queued",createdAt:Date.now()});
       if(S.trayCollapsed){S.trayCollapsed=false;renderGrid();}
       renderTray();
@@ -1197,7 +1484,7 @@ const BOOT = /*__BOOT__*/;
       try{
         const s=await apiJson("/status/"+j.id); j.pollFailures=0;
         if(s.status==="running"){ if(j.status!=="running")dirty=true; j.status="running"; j.elapsed=s.elapsed; }
-        else if(s.status==="done"){ j.status="done"; j.elapsed=s.elapsed; j.resultUrl=s.resultUrl; j.fileName=s.fileName; j.layers=s.layers||null; dirty=true; toast("Saved → ~/.genimg/generations/"+s.fileName); }
+        else if(s.status==="done"){ j.status="done"; j.elapsed=s.elapsed; j.resultUrl=s.resultUrl; j.fileName=s.fileName; j.svgUrl=s.svgUrl||null; j.layers=s.layers||null; dirty=true; toast("Saved → ~/.genimg/generations/"+s.fileName); }
         else if(s.status==="error"){ j.status="error"; j.error=s.error; dirty=true; }
         else if(s.status==="unknown"){ j.status="error"; j.error="job lost"; dirty=true; }
       }catch(e){
@@ -1217,9 +1504,21 @@ const BOOT = /*__BOOT__*/;
     else if(a==="swatch"){S.color=t.dataset.color;setTool("pen");}
     else if(a==="brushDown"){S.brushLevel=Math.max(0,S.brushLevel-1);renderToolbar();}
     else if(a==="brushUp"){S.brushLevel=Math.min(4,S.brushLevel+1);renderToolbar();}
-    else if(a==="undo"){if(S.strokes.length){S.strokes.pop();redraw();}}
-    else if(a==="clear"){if(hasContent()&&!confirm("Clear the canvas? Your drawing will be lost."))return;S.strokes=[];S.items=[];S.selectedId=null;renderToolbar();redraw();const h=$("hint");if(h)h.style.display="flex";}
-    else if(a==="removeSel"){S.items=S.items.filter(it=>it.id!==S.selectedId);S.selectedId=null;renderToolbar();redraw();}
+    else if(a==="undo"){if(S.tool==="mask"&&S.maskStrokes.length){S.maskStrokes.pop();renderToolbar();redraw();}else if(S.strokes.length){S.strokes.pop();renderVisionBar();redraw();}}
+    else if(a==="clearMask"){S.maskStrokes=[];renderToolbar();redraw();}
+    else if(a==="clear"){if(hasContent()&&!confirm("Clear the canvas? Your drawing will be lost."))return;S.strokes=[];S.maskStrokes=[];S.items=[];S.selectedId=null;renderToolbar();renderLayers();renderVisionBar();redraw();const h=$("hint");if(h)h.style.display="flex";}
+    else if(a==="removeSel"){S.items=S.items.filter(it=>it.id!==S.selectedId);S.selectedId=null;renderToolbar();renderLayers();renderVisionBar();redraw();}
+    else if(a==="toggleLayer"){e.stopPropagation();const id=parseInt(t.dataset.id,10);const it=S.items.find(x=>x.id===id);if(it){it.hidden=!it.hidden;renderLayers();renderVisionBar();redraw();}}
+    else if(a==="selectLayer"){const id=parseInt(t.dataset.id,10);S.selectedId=id;S.tool="move";renderToolbar();renderLayers();redraw();}
+    else if(a==="exportCanvas"){exportCanvasPng();}
+    else if(a==="loadLayers"){loadLayeredResult(t.dataset.id);}
+    else if(a==="toggleExample"){S.exampleOpen=!S.exampleOpen;renderPrompt();}
+    else if(a==="clearExample"){S.exampleBefore=null;S.exampleAfter=null;renderPrompt();}
+    else if(a==="setEx"){setExample(t.dataset.side,t.dataset.url);}
+    else if(a==="visionCutout"){generate({transparent:true,noMask:true,noExamples:true,prompt:"Extract ONLY the main subject onto a fully transparent background with clean anti-aliased edges and no background color."});}
+    else if(a==="visionLayers"){generate({noMask:true,noExamples:true,thinking:"high",resolution:"2K",prompt:"Decompose this scene into aligned layers in order: Layer 0 = opaque inpainted empty background with all foreground objects cleanly removed; subsequent layers = each distinct foreground object with its soft contact shadow on a transparent background. Preserve exact framing and pixel alignment across every layer."});}
+    else if(a==="visionSvg"){generate({svg:true,noMask:true,noExamples:true,prompt:"Convert this graphic into a clean, faithful editable layered SVG with semantic groups and live editable text elements for every label."});}
+    else if(a==="visionUpscale"){generate({upscale:true,resolution:t.dataset.res||"4K",prompt:""});}
     else if(a==="zoomIn"){zoomAt(1.25);} else if(a==="zoomOut"){zoomAt(.8);}
     else if(a==="zoomReset"){S.view={x:0,y:0,s:1};updateZoom();redraw();} else if(a==="zoomFit"){zoomFit();}
     else if(a==="shortcuts"){S.shortcutsOpen=!S.shortcutsOpen;renderOverlays();}
@@ -1242,7 +1541,14 @@ const BOOT = /*__BOOT__*/;
     else if(a==="tweak"){addImage(t.dataset.url);}
     else if(a==="retry"){retry(t.dataset.id);}
   });
-  document.addEventListener("change",(e)=>{ if(e.target.dataset&&e.target.dataset.act==="custom"){S.customColor=e.target.value;S.color=e.target.value;setTool("pen");} });
+  document.addEventListener("change",(e)=>{
+    if(e.target.dataset&&e.target.dataset.act==="custom"){S.customColor=e.target.value;S.color=e.target.value;setTool("pen");}
+    else if(e.target.dataset&&e.target.dataset.act==="exFile"){
+      const f=e.target.files&&e.target.files[0]; if(!f)return;
+      const side=e.target.dataset.side;
+      const rd=new FileReader(); rd.onload=()=>setExample(side,rd.result); rd.readAsDataURL(f);
+    }
+  });
   document.addEventListener("dragstart",(e)=>{ const t=e.target.closest("[data-drag]"); if(!t)return; const url=t.getAttribute("src")||t.dataset.url; if(url){e.dataTransfer.setData("text/plain",url);e.dataTransfer.effectAllowed="copy";} });
   document.addEventListener("pointerdown",(e)=>{
     const t=e.target.closest&&e.target.closest('[data-act="split"]'); if(!t)return;
@@ -1253,13 +1559,14 @@ const BOOT = /*__BOOT__*/;
   });
   window.addEventListener("keydown",(e)=>{
     const tag=(e.target&&e.target.tagName)||""; if(tag==="TEXTAREA"||tag==="INPUT"||tag==="SELECT")return;
-    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="z"){e.preventDefault();if(S.strokes.length){S.strokes.pop();redraw();}return;}
-    if((e.key==="Delete"||e.key==="Backspace")&&S.selectedId!=null){e.preventDefault();S.items=S.items.filter(it=>it.id!==S.selectedId);S.selectedId=null;renderToolbar();redraw();return;}
+    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="z"){e.preventDefault();if(S.tool==="mask"&&S.maskStrokes.length){S.maskStrokes.pop();renderToolbar();redraw();}else if(S.strokes.length){S.strokes.pop();renderVisionBar();redraw();}return;}
+    if((e.key==="Delete"||e.key==="Backspace")&&S.selectedId!=null){e.preventDefault();S.items=S.items.filter(it=>it.id!==S.selectedId);S.selectedId=null;renderToolbar();renderLayers();renderVisionBar();redraw();return;}
     if(e.key==="Escape"){S.shortcutsOpen=false;S.lightbox=null;renderOverlays();return;}
     if(e.metaKey||e.ctrlKey||e.altKey)return;
     const k=e.key.toLowerCase();
     if(e.key==="?"){S.shortcutsOpen=!S.shortcutsOpen;renderOverlays();}
     else if(k==="v"){setTool("move");} else if(k==="p"){setTool("pen");}
+    else if(k==="m"&&(MM[S.model]||{}).maskEdit){setTool("mask");}
     else if(k==="e"){setTool("eraser");} else if(k==="d"){setTool("strokeDel");}
     else if(k==="["){S.brushLevel=Math.max(0,S.brushLevel-1);renderToolbar();} else if(k==="]"){S.brushLevel=Math.min(4,S.brushLevel+1);renderToolbar();}
     else if(k==="0"){S.view={x:0,y:0,s:1};updateZoom();redraw();} else if(k==="f"){zoomFit();}
