@@ -481,6 +481,53 @@ class GeminiVisionModesTests(unittest.TestCase):
     self.assertEqual(st["status"], "done")
     self.assertEqual([x["fileName"] for x in st["layers"]], ["draw_m1_layer0.png", "draw_m1_layer1.png"])
 
+  def test_history_view_handles_svg_outputs_without_crashing(self) -> None:
+    from genimg import history_view
+
+    svg_path = self.tmp / "diagram.svg"
+    svg_path.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    preview_path = _make_png(self.tmp / "diagram_preview.png", (32, 32))
+
+    # Case 1: SVG with companion PNG preview -> resolves to companion PNG
+    entry_with_preview = {
+      "id": "gen-svg-1",
+      "time": "2026-12-09T12:00:00Z",
+      "outputs": [str(svg_path), str(preview_path)],
+    }
+    items = history_view.flatten_entries([entry_with_preview])
+    self.assertEqual(history_view._preview_source(items[0]), preview_path)
+
+    # Case 2: Standalone SVG without any raster preview -> returns None instead of passing SVG to Pillow
+    svg_only = self.tmp / "vector_only.svg"
+    svg_only.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    entry_only = {"id": "gen-svg-2", "time": "2026-12-09T12:00:00Z", "outputs": [str(svg_only)]}
+    only_items = history_view.flatten_entries([entry_only])
+    self.assertIsNone(history_view._preview_source(only_items[0]))
+
+    # Case 3: Protocol widget raising on unsupported bytes is caught cleanly
+    class _FailingPreview:
+      def __init__(self) -> None:
+        self.values: list[object] = []
+
+      @property
+      def image(self) -> object:
+        return self.values[-1] if self.values else None
+
+      @image.setter
+      def image(self, val: object) -> None:
+        if val is not None:
+          raise ValueError("cannot identify image file")
+        self.values.append(val)
+
+    fake_widget = _FailingPreview()
+    app = history_view.HistoryViewApp(entries=[entry_with_preview])
+    with patch.object(app, "query_one", return_value=fake_widget):
+      app._set_protocol_preview(items[0])
+      self.assertIn("Preview unavailable", app.preview_text)
+      self.assertEqual(fake_widget.values, [None])
+      app._set_protocol_preview(only_items[0])
+      self.assertIn("SVG without raster preview", app.preview_text)
+
 
 class CLIVisionValidationAndSubcommandTests(unittest.TestCase):
   def setUp(self) -> None:

@@ -891,8 +891,18 @@ const BOOT = /*__BOOT__*/;
   // history. Disk already holds completed session outputs, so drop done jobs to dedup.
   function trayItems(){
     const jobs=S.jobs.slice().sort((a,b)=>b.createdAt-a.createdAt);
-    if(S.trayScope==="session")
-      return jobs.map(j=>({status:j.status,id:j.id,url:j.resultUrl,fileName:j.fileName,model:j.model,elapsed:j.elapsed,error:j.error,session:true}));
+    if(S.trayScope==="session"){
+      const out=[];
+      for(const j of jobs){
+        if(j.status==="done"&&j.layers&&j.layers.length>1){
+          for(const lf of j.layers)
+            out.push({status:j.status,id:j.id,url:lf.url,fileName:lf.fileName,model:j.model,elapsed:j.elapsed,error:j.error,session:true});
+        } else {
+          out.push({status:j.status,id:j.id,url:j.resultUrl,fileName:j.fileName,model:j.model,elapsed:j.elapsed,error:j.error,session:true});
+        }
+      }
+      return out;
+    }
     const live=jobs.filter(j=>j.status!=="done").map(j=>({status:j.status,id:j.id,model:j.model,elapsed:j.elapsed,error:j.error,session:true}));
     const hist=(S.historyItems||[]).map(h=>({status:"done",url:h.url,fileName:h.name,model:h.model,time:h.time,session:false}));
     return live.concat(hist);
@@ -1187,7 +1197,7 @@ const BOOT = /*__BOOT__*/;
       try{
         const s=await apiJson("/status/"+j.id); j.pollFailures=0;
         if(s.status==="running"){ if(j.status!=="running")dirty=true; j.status="running"; j.elapsed=s.elapsed; }
-        else if(s.status==="done"){ j.status="done"; j.elapsed=s.elapsed; j.resultUrl=s.resultUrl; j.fileName=s.fileName; dirty=true; toast("Saved → ~/.genimg/generations/"+s.fileName); }
+        else if(s.status==="done"){ j.status="done"; j.elapsed=s.elapsed; j.resultUrl=s.resultUrl; j.fileName=s.fileName; j.layers=s.layers||null; dirty=true; toast("Saved → ~/.genimg/generations/"+s.fileName); }
         else if(s.status==="error"){ j.status="error"; j.error=s.error; dirty=true; }
         else if(s.status==="unknown"){ j.status="error"; j.error="job lost"; dirty=true; }
       }catch(e){

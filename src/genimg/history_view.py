@@ -183,6 +183,23 @@ class HelpScreen(ModalScreen[None]):
     )
 
 
+def _preview_source(item: HistoryImage) -> Path | None:
+  """Return a raster path suitable for Pillow/protocol preview, falling back to companion PNGs for SVG."""
+  if not item.path.exists():
+    return None
+  if item.path.suffix.lower() != ".svg":
+    return item.path
+  outputs = [Path(p) for p in (item.generation.get("outputs") or []) if isinstance(p, str)]
+  raster_siblings = [p for p in outputs if p.suffix.lower() != ".svg" and p.exists()]
+  preferred = [p for p in raster_siblings if "_preview" in p.stem]
+  if preferred:
+    return preferred[0]
+  if raster_siblings:
+    return raster_siblings[0]
+  companion = item.path.with_name(f"{item.path.stem}_preview.png")
+  return companion if companion.exists() else None
+
+
 class HistoryViewApp(App[None]):
   TITLE = "genimg history"
   CSS = """
@@ -346,8 +363,20 @@ class HistoryViewApp(App[None]):
       self.preview_text = f"Image not found:\n{item.path}"
       setattr(preview, "image", None)
       return
-    self.preview_text = str(item.path)
-    setattr(preview, "image", item.path)
+    target = _preview_source(item)
+    if target is None:
+      self.preview_text = f"Preview unavailable (SVG without raster preview):\n{item.path}"
+      setattr(preview, "image", None)
+      return
+    try:
+      setattr(preview, "image", target)
+      self.preview_text = str(target)
+    except Exception as error:
+      self.preview_text = f"Preview unavailable ({type(error).__name__}):\n{target}"
+      try:
+        setattr(preview, "image", None)
+      except Exception:
+        pass
 
   def _format_details(self, item: HistoryImage) -> Text:
     entry = item.generation
@@ -402,10 +431,17 @@ class HistoryViewApp(App[None]):
   @work(exclusive=True, thread=True, group="preview")
   def _load_preview(self, item: HistoryImage) -> None:
     try:
-      width = max(12, int(self.size.width * (0.55 if not self.is_narrow else 0.9)))
-      height = max(6, int(self.size.height * 0.45))
-      rendered = render_preview(item.path, width=width, height=height)
-      plain = rendered.plain
+      if not item.path.exists():
+        raise FileNotFoundError(item.path)
+      target = _preview_source(item)
+      if target is None:
+        rendered = Text(f"Preview unavailable (SVG without raster preview):\n{item.path}", style="yellow")
+        plain = rendered.plain
+      else:
+        width = max(12, int(self.size.width * (0.55 if not self.is_narrow else 0.9)))
+        height = max(6, int(self.size.height * 0.45))
+        rendered = render_preview(target, width=width, height=height)
+        plain = rendered.plain
     except FileNotFoundError:
       rendered = Text(f"Image not found:\n{item.path}", style="bold red")
       plain = rendered.plain
