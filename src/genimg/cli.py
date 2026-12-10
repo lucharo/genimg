@@ -1,6 +1,7 @@
 """Typer CLI. `genimg PROMPT [opts]` is the default action; subcommands are utilities."""
 from __future__ import annotations
 
+import contextlib
 import difflib
 import os
 import sys
@@ -472,7 +473,10 @@ def _run(
     ) as progress:
       label = _progress_label(n, grid, mode)
       progress.add_task(label, total=None)
-      result = run_generate(req, profile=profile, auth_mode=auth)
+      # Providers print diagnostics (a model's text reply, a retry) with print(): under --json
+      # they go to stderr so stdout stays one JSON document.
+      with contextlib.redirect_stdout(sys.stderr) if json_out else contextlib.nullcontext():
+        result = run_generate(req, profile=profile, auth_mode=auth)
   except RuntimeError as e:
     err_console.print(f"[red]error:[/red] {e}")
     raise typer.Exit(2)

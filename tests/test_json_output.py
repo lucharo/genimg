@@ -30,13 +30,14 @@ class GenerateJsonTests(unittest.TestCase):
   def test_dry_run_prints_the_plan_as_the_only_stdout(self) -> None:
     with tempfile.TemporaryDirectory() as td:
       out = Path(td) / "fox.png"
-      result = self._invoke(["a fox", "-m", "oai:gi2", "-n", "2", "--deltas", "ink, clay",
+      result = self._invoke(["a fox", "-m", "oai:gi2", "-n", "2", "--deltas", "ink",
                              "-q", "low", "-o", str(out), "--dry-run", "--json"])
 
     self.assertEqual(result.exit_code, 0, result.output)
     self.assertEqual(json.loads(result.stdout), {
       "dry_run": True, "id": "gen-1",
-      "model": {"alias": "oai:gpt-image-2", "model_id": "gpt-image-2", "provider": "openai"},
+      "model": {"alias": "oai:gpt-image-2", "model_id": "gpt-image-2", "provider": "openai",
+                "registered": True, "suggestion": None},
       "auth": {"mode": "direct", "profile": None, "ready": True, "hint": None},
       "prompt": "a fox", "name": None, "input": None, "refs": [],
       "n": 2, "mode": "parallel", "diverse": True, "deltas": [None, "ink"],
@@ -62,6 +63,7 @@ class GenerateJsonTests(unittest.TestCase):
 
       def fake_generate(*args, **kwargs) -> GenerateResult:
         out.write_bytes(b"png")
+        print("[genimg/google] model said: here is your fox")  # providers print diagnostics
         return GenerateResult(paths=[out], model_used="gpt-image-2")
 
       with patch.object(metadata, "META_DIR", root / "metadata"), \
@@ -74,13 +76,23 @@ class GenerateJsonTests(unittest.TestCase):
       "metadata": str(root / "metadata" / "gen-1.json"),
       "billing": "api", "cost_usd": 0.0527, "cost_is_estimate": True, "errors": [],
     })
+    self.assertIn("model said: here is your fox", result.stderr)
+
+  def test_an_unknown_model_prints_nothing_on_stdout(self) -> None:
+    with patch.object(cli, "_list_models") as list_models:
+      result = self._invoke(["a fox", "-m", "nosuch", "--dry-run", "--json"])
+
+    self.assertEqual(result.exit_code, 1, result.output)
+    self.assertEqual(result.stdout, "")
+    self.assertIn("unknown model 'nosuch'", result.stderr)
+    list_models.assert_not_called()
 
   def test_a_rejected_flag_prints_nothing_on_stdout(self) -> None:
     result = self._invoke(["a fox", "-m", "gdm:nb2", "--auth", "azure", "--dry-run", "--json"])
 
     self.assertEqual(result.exit_code, 1, result.output)
     self.assertEqual(result.stdout, "")
-    self.assertIn("--auth is OpenAI-only", result.stderr)
+    self.assertIn("--auth is not supported on provider 'google'", result.stderr)
 
 
 class ModelsJsonTests(unittest.TestCase):
