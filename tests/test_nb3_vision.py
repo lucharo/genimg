@@ -677,18 +677,21 @@ class CLIVisionValidationAndSubcommandTests(unittest.TestCase):
 
   def test_upscale_success_prints_provenance_and_exits_zero(self) -> None:
     out_file = self.tmp / "up_out.png"
+    meta_dir = self.tmp / "meta"
     def fake_gen(req, **_kwargs):
       _make_png(out_file, (64, 64))
       return GenerateResult(paths=[out_file], model_used=req.model, cost_usd=0.05)
 
     with (
       patch.dict("os.environ", {"GEMINI_API_KEY": "k"}, clear=False),
+      patch.object(metadata, "META_DIR", meta_dir),
       patch.object(cli, "run_generate", side_effect=fake_gen),
       patch.object(cli.grid_module, "open_in_browser") as mock_open,
     ):
       res = self.runner.invoke(cli._app, ["upscale", str(self.a), "-r", "2K", "-o", str(out_file), "--open"])
     self.assertEqual(res.exit_code, 0, self._buf.getvalue() + (res.output or ""))
     mock_open.assert_called_once_with(out_file)
+    self.assertEqual(len(list(meta_dir.glob("*.json"))), 1)
 
   def test_json_dry_run_with_mask_and_example_emits_valid_json_only(self) -> None:
     import json
