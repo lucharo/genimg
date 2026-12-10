@@ -82,7 +82,7 @@ class Provider(ABC):
   alias_prefix: ClassVar[str]              # "gdm"
   auth_modes: ClassVar[tuple[type[AuthProfile], ...]] = ()  # detection order
   # CLI flags this provider understands beyond the shared set.
-  flags: ClassVar[frozenset[str]] = frozenset()   # {"quality", "auth", "thinking", "region", "project"}
+  flags: ClassVar[frozenset[str]] = frozenset()   # {"quality", "auth", "thinking", "thoughts", "region", "project"}
   billing: ClassVar[str] = "api"           # "api" | "subscription"
   runtime_selects_model: ClassVar[bool] = False
   # True when the provider's list endpoint enumerates every servable model, so "missing"

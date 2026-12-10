@@ -41,7 +41,7 @@ class GenerateJsonTests(unittest.TestCase):
       "auth": {"mode": "direct", "profile": None, "ready": True, "hint": None},
       "prompt": "a fox", "name": None, "input": None, "refs": [],
       "n": 2, "mode": "parallel", "diverse": True, "deltas": [None, "ink"],
-      "quality": "low", "resolution": None, "aspect_ratio": None, "thinking": None,
+      "quality": "low", "resolution": None, "aspect_ratio": None, "thinking": None, "thoughts": False,
       "size": "1024x1024", "region": None, "project": None,
       "billing": "api", "estimated_cost_usd": 2 * 0.00588,
       "outputs": [str(out.with_name("fox_1.png")), str(out.with_name("fox_2.png"))],

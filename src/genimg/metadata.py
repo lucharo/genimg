@@ -180,7 +180,8 @@ def build(*, gen_id: str, prompt: str, alias: str, spec, paths: list[Path],
           grid_path: Path | None = None,
           prompt_deltas: list[str | None] | None = None,
           mode: str | None = None, diverse: bool = False,
-          name: str | None = None) -> dict[str, Any]:
+          name: str | None = None, model_text: list | None = None,
+          include_thoughts: bool = False) -> dict[str, Any]:
   from . import diversify
 
   workdir = Path.cwd().resolve(strict=False)
@@ -199,6 +200,13 @@ def build(*, gen_id: str, prompt: str, alias: str, spec, paths: list[Path],
     if prompt_deltas is not None:
       entry["prompt_delta"] = prompt_deltas[i]
       entry["prompt_effective"] = diversify.apply(prompt, prompt_deltas[i])
+    # What the model said beside this image (Gemini): its answer, and its thought summaries
+    # when --thoughts asked for them. `model_text` is aligned with `paths`.
+    said = model_text[i] if model_text and i < len(model_text) else None
+    if said is not None and said.text:
+      entry["text"] = said.text
+    if said is not None and said.thoughts:
+      entry["thoughts"] = said.thoughts
     return entry
 
   from .providers import get as _get_provider
@@ -221,6 +229,7 @@ def build(*, gen_id: str, prompt: str, alias: str, spec, paths: list[Path],
     "aspect_ratio": aspect_ratio,
     "quality": quality,
     "thinking_level": thinking_level,
+    "include_thoughts": include_thoughts,
     "input": _absolute_path(input, workdir) if input else None,
     "refs": [_absolute_path(r, workdir) for r in (refs or [])],
     "mode": mode or "auto",

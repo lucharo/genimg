@@ -93,6 +93,7 @@ _HTML = '''<!DOCTYPE html>
   .info .k{color:#888;min-width:120px;flex-shrink:0}
   .info .v{color:#ddd;word-break:break-word}
   .info .row.cost .v{color:#4CAF50;font-weight:600}
+  .info .row.said .v{white-space:pre-wrap;max-height:16em;overflow:auto}
   /* tournament: entry point */
   .viewbar{flex-wrap:wrap;align-items:center}
   .t-entry{margin-left:auto;display:flex;align-items:center;gap:6px;position:relative}
@@ -514,34 +515,40 @@ def _info_panel(meta: dict[str, Any] | None, cost: float | None, estimate: bool 
 
   meta = meta or {}
   model = " · ".join(str(v) for v in (meta.get("alias"), meta.get("model_id")) if v)
-  rows: list[tuple[str, Any, bool]] = [
-    ("model", model or None, False),
-    ("provider", meta.get("provider"), False),
-    ("billing", pricing.billing_label(meta) if meta else None, False),
-    ("reported generator", provenance.describe(meta["outputs"]) + " (C2PA, unverified)" if "api_equivalent_cost" in meta else None, False),
-    ("API equivalent", pricing.format_equivalent(meta["api_equivalent_cost"]) + " (theoretical, rough, output only)" if "api_equivalent_cost" in meta else None, False),
-    ("edit input", Path(meta["input"]).name if meta.get("input") else None, False),
+  rows: list[tuple[str, Any, str]] = [
+    ("model", model or None, ""),
+    ("provider", meta.get("provider"), ""),
+    ("billing", pricing.billing_label(meta) if meta else None, ""),
+    ("reported generator", provenance.describe(meta["outputs"]) + " (C2PA, unverified)" if "api_equivalent_cost" in meta else None, ""),
+    ("API equivalent", pricing.format_equivalent(meta["api_equivalent_cost"]) + " (theoretical, rough, output only)" if "api_equivalent_cost" in meta else None, ""),
+    ("edit input", Path(meta["input"]).name if meta.get("input") else None, ""),
   ]
   rows.extend(
-    (f"reference {i}", Path(ref).name, False)
+    (f"reference {i}", Path(ref).name, "")
     for i, ref in enumerate(meta.get("refs") or [], start=1)
   )
   rows.extend([
-    ("n", meta.get("n"), False),
-    ("mode", meta.get("mode"), False),
-    ("diverse", _diverse_note(meta), False),
-    ("quality", meta.get("quality"), False),
-    ("resolution", meta.get("resolution"), False),
-    ("aspect ratio", meta.get("aspect_ratio"), False),
-    ("time", meta.get("time"), False),
+    ("n", meta.get("n"), ""),
+    ("mode", meta.get("mode"), ""),
+    ("diverse", _diverse_note(meta), ""),
+    ("quality", meta.get("quality"), ""),
+    ("resolution", meta.get("resolution"), ""),
+    ("aspect ratio", meta.get("aspect_ratio"), ""),
+    ("time", meta.get("time"), ""),
   ])
+  # What the model said beside each image (Gemini), labelled with the card's number: its
+  # thought summaries (--thoughts) first, then its answer.
+  for i, out in enumerate(meta.get("outputs") or [], start=1):
+    if isinstance(out, dict):
+      rows.append((f"thoughts #{i}", out.get("thoughts"), " said"))
+      rows.append((f"model text #{i}", out.get("text"), " said"))
   if cost is not None:
-    rows.append(("est. cost" if estimate else "cost", f"${cost:.2f}" if estimate else f"${cost:.4f}", True))
+    rows.append(("est. cost" if estimate else "cost", f"${cost:.2f}" if estimate else f"${cost:.4f}", " cost"))
   html_rows = "".join(
-    f'<div class="row{" cost" if is_cost else ""}">'
+    f'<div class="row{css}">'
     f'<span class="k">{html.escape(k)}</span>'
     f'<span class="v">{html.escape(str(v))}</span></div>'
-    for k, v, is_cost in rows if v is not None and v != ""
+    for k, v, css in rows if v is not None and v != ""
   )
   return f'<div class="info">{html_rows}</div>' if html_rows else ""
 

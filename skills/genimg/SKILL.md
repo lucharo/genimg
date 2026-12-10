@@ -45,6 +45,7 @@ description: Generate and edit raster images with the genimg CLI (OpenAI GPT Ima
 | `--resolution` | `-r` | `512 1K 2K 4K 8K` | `gdm:nb3`: `1K 2K 4K 8K`; `gdm:nb2.1`: `1K 2K 4K`; `gdm:nb2`: `512 1K 2K 4K`; `gdm:nbp`: `1K 2K 4K`; `gdm:nb2-lite`: `1K`; OpenAI: `1K 2K 4K` per the aspect rule (`gi1`/`gi1-mini`/`gi1.5`: `1K` only); `codex:image`: none |
 | `--quality` | `-q` | `low medium high auto`; `oai:gi2.5`/`gi2.5-flare` add `xhigh max` | OpenAI only; default `medium`; `high` is 30–90 s/image |
 | `--thinking` | | `minimal` \| `medium` \| `high` | `gdm:nb3`, `gdm:nb2.1` (default `medium`), `gdm:nb2`, `gdm:nb2-lite`; `medium` on `nb3`/`nb2.1` only |
+| `--thoughts` | | flag | Gemini only; asks for thought summaries, saved per image in the sidecar, `history --json` and the grid apart from the model's answer text (which is always saved) |
 | `--profile` | | `[profiles.NAME]` from `~/.config/genimg/config.toml` | must match the model's provider; default = provider's first profile, else env detection |
 | `--auth` | | `azure` \| `direct` | OpenAI only; forces a mode for one run |
 | `--region` | | e.g. `global`, `us-central1` | Google only |
@@ -55,7 +56,7 @@ description: Generate and edit raster images with the genimg CLI (OpenAI GPT Ima
 | `--dry-run` | | flag | prints model, resolved size, cost and planned paths; no API call |
 | `--json` | | flag | stdout is only JSON: the plan with `--dry-run`, else the written paths, metadata path and cost; errors and warnings go to stderr |
 
-`codex:image` accepts none of `-q -r --thinking --auth --region --project --mode batch`; `-a` becomes a prompt request.
+`codex:image` accepts none of `-q -r --thinking --thoughts --auth --region --project --mode batch`; `-a` becomes a prompt request.
 
 ## Getting real variations
 

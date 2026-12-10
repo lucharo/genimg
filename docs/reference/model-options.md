@@ -2,7 +2,8 @@
 
 - **Gemini can return a whole set in one request** with `--mode batch`.
 - **Nano Banana 3, 2.1 and 2 can think harder before they draw** with `--thinking high`.
-- **Gemini can reply with text.** genimg prints it but does not save it.
+- **Gemini can reply with text.** genimg saves it beside each image, and `--thoughts` adds its
+  thought summaries.
 - **Only GPT Image 2.5 has `xhigh` and `max` quality.**
 - **Codex picks the model and size for you.** `--aspect-ratio` is only a request.
 
@@ -13,6 +14,7 @@ flag the model can't use, even on `--dry-run`.
 | --- | --- | --- | --- |
 | `--mode batch` | ✅ | ❌ | ❌ |
 | `--thinking` | ✅ `gdm:nb3`, `gdm:nb2.1`, `gdm:nb2`, `gdm:nb2-lite`; `medium` on `nb3` and `nb2.1` only | ❌ | ❌ |
+| `--thoughts` | ✅ | ❌ | ❌ |
 | `--quality` | ❌ | ✅ `xhigh`, `max` on 2.5 only | ❌ |
 | `--resolution` | ✅ [by model](models.md#gemini) | ✅ [size table](models.md#openai), `1K` only on GPT Image 1.x | ❌ |
 | `--aspect-ratio` | ✅ 10 ratios, 14 on `gdm:nb3`, `gdm:nb2.1`, `gdm:nb2`, `gdm:nb2-lite` | ✅ 5 ratios, `1:1` only on GPT Image 1.x | ✅ as a prompt request |
@@ -20,7 +22,7 @@ flag the model can't use, even on `--dry-run`.
 | `--region` | ✅ | ❌ | ❌ |
 | `--project` | ✅ | ❌ | ❌ |
 | `--auth` | ❌ | ✅ `azure` or `direct` | ❌ |
-| Text reply | ✅ printed, not saved | ❌ | ❌ dropped |
+| Text reply | ✅ printed and saved per image | ❌ | ❌ dropped |
 
 ## Gemini
 
@@ -30,7 +32,13 @@ flag the model can't use, even on `--dry-run`.
 - **`--thinking high` costs more than the estimate.** Google bills thinking tokens, which the
   pre-call estimate leaves out. The cost genimg records after the run includes them, from the
   response's reported usage.
-- **Only text before the image is printed.** genimg drops the rest, and all text in batch mode.
+- **genimg saves every word Gemini returns.** Each image's entry in the metadata sidecar, and in
+  `genimg history --json`, carries a `text` field, and the grid's metadata panel shows it as
+  `model text #N`. With `--mode batch` the model writes text between its images: text goes to the
+  image that follows it, and text after the last saved image goes to that image.
+- **`--thoughts` asks for the model's thought summaries.** They land in a `thoughts` field beside
+  `text`, and in the grid as `thoughts #N`. A model that does not think returns none. Thinking tokens
+  are billed whether or not you ask to see the summaries.
 
 ```console
 $ genimg "a minimal fox logo" \
