@@ -444,6 +444,16 @@ def test_server_url_image_response_downloads_png_with_same_origin_auth(isolated_
   assert srv.requests[2].headers.get("authorization") == "Bearer url-secret"
 
 
+def test_normalized_origin_matches_default_ports_and_case_but_separates_hosts():
+  assert (server_provider._normalized_origin("https://GPU-Box:443/v1")
+          == server_provider._normalized_origin("https://gpu-box/files/out.png"))
+  assert (server_provider._normalized_origin("http://gpu-box:80/v1")
+          == server_provider._normalized_origin("http://gpu-box/files/out.png"))
+  assert (server_provider._normalized_origin("https://gpu-box/v1")
+          != server_provider._normalized_origin("https://other-host/files/out.png"))
+  assert server_provider._normalized_origin("file:///etc/passwd") is None
+
+
 def test_setup_default_picker_restricts_to_first_server_profile(isolated_genimg, monkeypatch):
   with StandInSDServer(models=["primary-model"]) as primary, StandInSDServer(models=["secondary-model"]) as secondary:
     cfg = {

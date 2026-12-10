@@ -122,6 +122,21 @@ def _extract_model_ids(models: Any) -> list[str]:
   return out
 
 
+def _normalized_origin(url: str) -> tuple[str, str, int] | None:
+  """Return (scheme, lowercase host, effective port) for an http(s) URL, else None."""
+  try:
+    parsed = urlparse(url)
+    port = parsed.port
+  except ValueError:
+    return None
+  scheme = parsed.scheme.lower()
+  host = (parsed.hostname or "").lower()
+  if scheme not in ("http", "https") or not host:
+    return None
+  effective_port = port if port is not None else (443 if scheme == "https" else 80)
+  return scheme, host, effective_port
+
+
 class ServerImageGen(IImageGen):
   # Self-hosted GPU/Mac servers typically process one image at a time; sending n concurrent
   # requests queues them behind each other so later variants can exceed `timeout_seconds`
@@ -230,12 +245,8 @@ class ServerImageGen(IImageGen):
 
   def _fetch_image_url(self, img_url: str, profile: ServerAuth | None) -> bytes:
     """Download an image returned by URL from an OpenAI-compatible server."""
-    try:
-      parsed = urlparse(img_url)
-      target_origin = (parsed.scheme, parsed.netloc)
-    except ValueError as e:
-      raise RuntimeError(f"Self-hosted server returned an invalid image URL: {img_url!r}.") from e
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    target_origin = _normalized_origin(img_url)
+    if target_origin is None:
       raise RuntimeError(f"Self-hosted server returned an unsupported image URL: {img_url!r}.")
 
     headers: dict[str, str] = {}
@@ -245,10 +256,9 @@ class ServerImageGen(IImageGen):
       base_url = profile.url()
       key_var = profile.key_env()
       if base_url and key_var:
-        base_parsed = urlparse(base_url)
         token = os.getenv(key_var)
-        # Forward the server key only to the same origin, never to third-party hosts.
-        if token and (base_parsed.scheme, base_parsed.netloc) == target_origin:
+        # Forward the server key only to the same normalized origin, never to third-party hosts.
+        if token and _normalized_origin(base_url) == target_origin:
           headers["Authorization"] = f"Bearer {token}"
 
     timeout = httpx.Timeout(timeout_s, connect=min(auth_server.CONNECT_TIMEOUT_SECONDS, timeout_s))
