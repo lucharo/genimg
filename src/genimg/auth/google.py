@@ -1,7 +1,7 @@
 """Google auth profiles for google-genai.
 
   direct      — GEMINI_API_KEY / GOOGLE_API_KEY  → generativelanguage.googleapis.com
-  vertex      — service-account JSON via GOOGLE_APPLICATION_CREDENTIALS (or CLAUDE_GCP_CRED)
+  vertex      — service-account JSON via GOOGLE_APPLICATION_CREDENTIALS (a legacy CLAUDE_GCP_CRED is still read)
   vertex_adc  — gcloud user creds via `gcloud auth application-default login`
 
 Profile settings: `project` (Vertex GCP project), `region` (Vertex location).
@@ -19,7 +19,8 @@ from google import genai
 
 from .base import AuthInfo, AuthProfile, SecretSpec, SettingSpec
 
-_SA_VARS = ("GOOGLE_APPLICATION_CREDENTIALS", "CLAUDE_GCP_CRED")
+_SA_VARS = ("GOOGLE_APPLICATION_CREDENTIALS",)
+_LEGACY_SA_VARS = ("CLAUDE_GCP_CRED",)
 _KEY_VARS = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
 DEFAULT_REGION = "global"
 
@@ -155,6 +156,7 @@ class GoogleVertex(_VertexBase):
   mode = "vertex"
   label = "Vertex (service account JSON)"
   env_vars = _SA_VARS
+  legacy_env_vars = _LEGACY_SA_VARS
   secret = SecretSpec("GOOGLE_APPLICATION_CREDENTIALS", "service-account JSON",
                       "https://console.cloud.google.com/iam-admin/serviceaccounts", kind="path")
 
@@ -167,14 +169,14 @@ class GoogleVertex(_VertexBase):
       os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = cred
     if not self.detect():
       raise RuntimeError(
-        f"{self.source}: google vertex mode needs GOOGLE_APPLICATION_CREDENTIALS (or CLAUDE_GCP_CRED) "
+        f"{self.source}: google vertex mode needs GOOGLE_APPLICATION_CREDENTIALS "
         "pointing at a service-account JSON. Set one or re-run `genimg setup`."
       )
     return self._client(project, region, use_gcloud=False)
 
   def validate(self) -> tuple[bool, str]:
     if not self.detect():
-      return False, "GOOGLE_APPLICATION_CREDENTIALS / CLAUDE_GCP_CRED not in env"
+      return False, "GOOGLE_APPLICATION_CREDENTIALS not in env"
     try:
       return _preflight(self.client())
     except RuntimeError as e:
@@ -184,7 +186,7 @@ class GoogleVertex(_VertexBase):
     cred = self.present_env_var()
     return AuthInfo(mode=self.mode, source=self.source, endpoint=self._project_label(),
                     credential=cred or "-", ok=bool(cred), profile=self.name,
-                    hint="" if cred else ("Vertex needs GOOGLE_APPLICATION_CREDENTIALS (or CLAUDE_GCP_CRED) "
+                    hint="" if cred else ("Vertex needs GOOGLE_APPLICATION_CREDENTIALS "
                                           "pointing at a service-account JSON. Set one or switch via `genimg setup`."))
 
 
@@ -204,7 +206,7 @@ class GoogleVertexADC(_VertexBase):
     gcloud ADC. Hide the SA vars during construction so the explicit ADC choice wins."""
     if not self.detect():
       raise RuntimeError(f"{self.source}: no gcloud ADC token. Run `gcloud auth application-default login`.")
-    hidden = {k: os.environ.pop(k, None) for k in _SA_VARS}
+    hidden = {k: os.environ.pop(k, None) for k in (*_SA_VARS, *_LEGACY_SA_VARS)}
     try:
       return self._client(project, region, use_gcloud=True)
     finally:

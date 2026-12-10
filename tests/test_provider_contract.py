@@ -24,7 +24,7 @@ def test_provider_declares_identity_and_modes(provider):
     assert cls.provider == provider.name
     assert cls.mode and cls.label
   assert len({cls.mode for cls in provider.auth_modes}) == len(provider.auth_modes)
-  assert provider.flags <= {"quality", "auth", "thinking", "region", "project"}
+  assert provider.flags <= {"quality", "auth", "thinking", "thoughts", "region", "project"}
 
 
 @pytest.mark.parametrize("provider", PROVIDERS, ids=lambda p: p.name)
