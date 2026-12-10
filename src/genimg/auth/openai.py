@@ -12,12 +12,22 @@ from __future__ import annotations
 import os
 from typing import Any
 
+import httpx
 from openai import AzureOpenAI, OpenAI
 
 from .base import AuthInfo, AuthProfile, SecretSpec, SettingSpec
 
 DEFAULT_AZURE_API_VERSION = "2025-04-01-preview"
 DIRECT_BASE_URL = "https://api.openai.com/v1"
+
+# The SDK's defaults (600 s per attempt, two retries) let a stalled request sit silent for about
+# 30 minutes. 300 s matches the Codex provider's TIMEOUT_SECONDS; a high-quality image takes 30 to
+# 90 s. Connecting keeps the SDK's own 5 s. One retry, because a stalled request is usually dead and
+# the next attempt often finishes in seconds, while each attempt may be billed.
+REQUEST_TIMEOUT_SECONDS = 300.0
+CONNECT_TIMEOUT_SECONDS = 5.0
+MAX_RETRIES = 1
+REQUEST_TIMEOUT = httpx.Timeout(REQUEST_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)
 
 
 def _env_azure_endpoint() -> str | None:
@@ -55,11 +65,12 @@ class OpenAIDirect(AuthProfile):
       return os.getenv("OPENAI_BASE_URL") or DIRECT_BASE_URL  # LiteLLM / OpenRouter proxies
     return DIRECT_BASE_URL
 
-  def client(self, **kw: Any) -> OpenAI:
+  def client(self, *, http_client: httpx.Client | None = None, **kw: Any) -> OpenAI:
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
       raise RuntimeError(f"{self.source}: openai direct mode needs OPENAI_API_KEY in env.")
-    return OpenAI(api_key=api_key, base_url=self.base_url())
+    return OpenAI(api_key=api_key, base_url=self.base_url(), timeout=REQUEST_TIMEOUT, max_retries=MAX_RETRIES,
+                  http_client=http_client)
 
   def validate(self) -> tuple[bool, str]:
     if not os.getenv("OPENAI_API_KEY"):
@@ -94,7 +105,7 @@ class OpenAIAzure(AuthProfile):
   def detect(self) -> bool:
     return bool(self.api_key_var()) and bool(self.endpoint())
 
-  def client(self, **kw: Any) -> AzureOpenAI:
+  def client(self, *, http_client: httpx.Client | None = None, **kw: Any) -> AzureOpenAI:
     endpoint = self.endpoint()
     if not endpoint:
       raise RuntimeError(
@@ -105,7 +116,8 @@ class OpenAIAzure(AuthProfile):
     if not var:
       raise RuntimeError(f"{self.source}: azure mode needs AZURE_OPENAI_API_KEY (or OPENAI_API_KEY).")
     api_version = self.settings.get("api_version") or os.getenv("OPENAI_API_VERSION", DEFAULT_AZURE_API_VERSION)
-    return AzureOpenAI(api_key=os.getenv(var), azure_endpoint=endpoint, api_version=api_version)
+    return AzureOpenAI(api_key=os.getenv(var), azure_endpoint=endpoint, api_version=api_version,
+                       timeout=REQUEST_TIMEOUT, max_retries=MAX_RETRIES, http_client=http_client)
 
   def validate(self) -> tuple[bool, str]:
     if not self.endpoint():

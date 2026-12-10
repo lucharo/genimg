@@ -30,9 +30,10 @@ skills to install into this project; `--global` installs for your user instead, 
 | Source | Returns |
 | --- | --- |
 | `genimg auth --json` | which providers are ready |
-| `genimg models --json` | which models your credentials list |
+| `genimg models --json` | which models your credentials list, with each model's aliases, sizes, aspect ratios, qualities, thinking levels and prices |
 | `genimg PROMPT … --dry-run` | model, size, cost and paths, with no API call; exit `1` and an `auth ✗` line when auth is not ready |
-| `genimg history --json` | past generations: prompt, model, paths, cost |
+| `genimg PROMPT … --json` | the same plan as JSON with `--dry-run`, else the written paths as JSON; errors on stderr |
+| `genimg history --json` | past generations: prompt, model, paths, cost (`--full` adds the C2PA manifests) |
 | `genimg grid *.png` | an HTML page for a human to pick from |
 | `~/.genimg/metadata/<id>.json` | one generation: absolute paths, prompt, parameters, per-image deltas, cost |
 

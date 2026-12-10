@@ -58,6 +58,8 @@ class AuthProfile(ABC):
   mode: ClassVar[str]
   label: ClassVar[str]
   env_vars: ClassVar[tuple[str, ...]] = ()
+  # Still read, never named in hints or `auth --modes`: older names kept so no setup breaks.
+  legacy_env_vars: ClassVar[tuple[str, ...]] = ()
   secret: ClassVar[SecretSpec | None] = None
   settings_spec: ClassVar[tuple[SettingSpec, ...]] = ()
 
@@ -93,7 +95,7 @@ class AuthProfile(ABC):
     return "needs " + " or ".join(self.env_vars) if self.env_vars else "not detected"
 
   def present_env_var(self) -> str | None:
-    for var in self.env_vars:
+    for var in (*self.env_vars, *self.legacy_env_vars):
       if os.getenv(var):
         return var
     return None

@@ -130,6 +130,26 @@ class GridRenderTests(unittest.TestCase):
     self.assertIn("${esc(im.label)}", html)
     self.assertIn("${esc(im.src)}", html)
 
+  def test_header_says_what_a_click_and_copy_text_copy(self) -> None:
+    html = self._render()
+    self.assertIn("<h1>Click an image to copy it. Copy Text copies <code>I choose #N (file)</code> "
+                  "for your agent.</h1>", html)
+
+  def test_header_follows_a_custom_copy_format(self) -> None:
+    html = self._render(copy_format="<pick> {label} {path}")
+    self.assertIn("Copy Text copies <code>&lt;pick&gt; #N path</code>", html)
+
+  def test_refused_image_copy_says_how_to_copy_by_hand(self) -> None:
+    html = self._render()
+    self.assertIn("showToast(\"Couldn't copy the image; right-click it and choose Copy Image\")", html)
+    self.assertNotIn("try the button", html)
+
+  def test_page_has_a_light_palette_for_light_system_theme(self) -> None:
+    html = self._render()
+    light = html[html.index("@media (prefers-color-scheme:light){"):]
+    self.assertIn(":root{color-scheme:light}", light)
+    self.assertIn("body,.tourney{background:#f4f4f4;color:#1a1a1a}", light)
+
   def test_url_state_is_persisted_and_restored(self) -> None:
     # View, prompt, and carousel index round-trip through URL query params so
     # the page survives a refresh.
@@ -171,10 +191,14 @@ class TournamentEntryTests(unittest.TestCase):
       self.assertIn('id="btn-tourney"', html)
       self.assertIn('<dialog id="tourney"', html)
 
-  def test_no_tournament_below_3_or_above_20_images(self) -> None:
+  def test_tournament_is_disabled_with_a_reason_below_3_or_above_20_images(self) -> None:
     for n in (2, 21):
       html = _render_n(self.root, n)
-      self.assertNotIn('id="btn-tourney"', html)
+      self.assertIn('<button id="btn-tourney" class="t-open" disabled title="Needs 3\u201320 images" '
+                    'aria-describedby="t-tip">Tournament</button>', html)
+      self.assertIn(f'<span role="tooltip" id="t-tip" class="t-tip">The tournament needs 3\u201320 images; '
+                    f'this grid has {n}.</span>', html)
+      self.assertNotIn("openTourney()\">", html)
       self.assertNotIn('<dialog id="tourney"', html)
 
   def test_explainer_is_a_focusable_tooltip_with_the_pick_count(self) -> None:
@@ -257,6 +281,12 @@ class TournamentBracketTests(unittest.TestCase):
     got = self._run(self._PLAY + "console.log(JSON.stringify([play(8,false),play(8,true)]))")
     self.assertEqual(got[0]["rounds"], ["Quarterfinal"] * 4 + ["Semifinal"] * 2 + ["Final"])
     self.assertEqual(got[1]["rounds"], ["Quarterfinal"] * 4 + ["Semifinal"] * 2 + ["Final", "Third place"])
+
+  def test_first_round_is_named_by_the_images_in_it_not_the_padded_slots(self) -> None:
+    got = self._run(self._PLAY + "console.log(JSON.stringify([play(20,false),play(9,false)]))")
+    self.assertEqual(got[0]["rounds"], ["Round of 20"] * 4 + ["Round of 16"] * 8 + ["Quarterfinal"] * 4
+                     + ["Semifinal"] * 2 + ["Final"])
+    self.assertEqual(got[1]["rounds"], ["Round of 9"] + ["Quarterfinal"] * 4 + ["Semifinal"] * 2 + ["Final"])
 
   def test_five_images_give_byes_so_only_one_first_round_match_is_played(self) -> None:
     got = self._run(self._PLAY + "console.log(JSON.stringify(play(5,false)))")

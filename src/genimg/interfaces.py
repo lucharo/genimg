@@ -55,6 +55,9 @@ class GenerateRequest(BaseModel):
   # Diverse + batch (Gemini only): the single request instructs the model to make
   # its n outputs deliberately different.
   diverse: bool = False
+  # --thoughts (Gemini only): ask the model for summaries of its reasoning, returned as
+  # text parts marked as thoughts and kept apart from its answer text.
+  include_thoughts: bool = False
 
   @field_validator("resolution")
   @classmethod
@@ -67,6 +70,12 @@ class GenerateRequest(BaseModel):
     raise ValueError(
       f"resolution must be one of {sorted(_RESOLUTION_TIERS)} or WIDTHxHEIGHT, got {value!r}"
     )
+
+
+class ModelText(BaseModel):
+  """Text a model returned beside one image: its answer, and its thought summaries when asked."""
+  text: str | None = None
+  thoughts: str | None = None
 
 
 class Usage(BaseModel):
@@ -95,6 +104,9 @@ class GenerateResult(BaseModel):
   # list is compacted, so per-index data (e.g. -d prompt deltas) must be selected via
   # these indices, not by position. None = identity (no failures possible/observed).
   indices: list[int] | None = None
+  # Text the model returned beside each entry in paths (same order), or an empty list when
+  # the provider returns no text at all.
+  text: list[ModelText | None] = Field(default_factory=list)
 
 
 def input_paths_set(req: GenerateRequest) -> set[Path]:
@@ -155,38 +167,57 @@ class IImageGen(ABC):
   @abstractmethod
   def _generate_single_image(
     self, req: GenerateRequest, i: int,
-  ) -> Path | list[Path] | tuple[Path | list[Path], Usage | list[Usage | None] | None]:
+  ) -> (
+    Path
+    | list[Path]
+    | tuple[Path | list[Path], Usage | list[Usage | None] | None]
+    | tuple[Path | list[Path], Usage | list[Usage | None] | None, ModelText | None]
+  ):
     """Generate one variant (usually 1 file, or multiple files for layer splits / SVG+preview /
     multi-input upscale). Index `i` is used to derive numbered output paths. Providers whose
-    API reports token usage return it (or one Usage per internal call) with the path(s)."""
+    API reports token usage return it (or one Usage per internal call) with the path(s), and
+    providers whose API returns text beside the image return that third."""
 
-  def _generate_batch(self, req: GenerateRequest) -> list[Path] | tuple[list[Path], Usage | None]:
+  def _generate_batch(
+    self, req: GenerateRequest,
+  ) -> list[Path] | tuple[list[Path], Usage | None] | tuple[list[Path], Usage | None, list[ModelText | None]]:
     """Generate all n images in ONE API request. Only providers with a server-side
     n>1 call override this; the CLI validates mode support before dispatch."""
     raise RuntimeError(f"provider does not support --mode batch for {req.model!r}")
 
   @staticmethod
-  def _with_usage(made) -> tuple[list[Path], list[Usage | None]]:
-    """Normalize a provider's return into (list[Path], list[Usage | None])."""
-    raw_paths, raw_usage = made if isinstance(made, tuple) else (made, None)
+  def _unpack(made) -> tuple[list[Path], list[Usage | None], ModelText | list[ModelText | None] | None]:
+    """Normalize a provider's return into (list[Path], list[Usage | None], text-or-texts-or-None)."""
+    if not isinstance(made, tuple):
+      raw_paths, raw_usage, raw_text = made, None, None
+    elif len(made) == 2:
+      raw_paths, raw_usage, raw_text = made[0], made[1], None
+    else:
+      raw_paths, raw_usage, raw_text = made[0], made[1], made[2]
     paths = [raw_paths] if isinstance(raw_paths, Path) else list(raw_paths)
     usages = list(raw_usage) if isinstance(raw_usage, list) else [raw_usage]
-    return paths, usages
+    return paths, usages, raw_text
 
   @abstractmethod
   def probe(self, model: str, region: str | None = None) -> ProbeResult: ...
 
   def generate(self, req: GenerateRequest) -> GenerateResult:
     if req.mode == "batch" and req.n > 1:
-      paths, usages = self._with_usage(self._generate_batch(req))
-      return GenerateResult(paths=paths, model_used=req.model, usage=usages)
+      paths, usages, texts = self._unpack(self._generate_batch(req))
+      text_list = texts if (isinstance(texts, list) and any(t is not None for t in texts)) else []
+      return GenerateResult(paths=paths, model_used=req.model, usage=usages, text=text_list)
     if req.n == 1:
-      paths, usages = self._with_usage(self._generate_single_image(self.req_for_index(req, 0), 0))
-      return GenerateResult(paths=paths, model_used=req.model, usage=usages)
+      paths, usages, text = self._unpack(self._generate_single_image(self.req_for_index(req, 0), 0))
+      if isinstance(text, list):
+        text_list = text if any(t is not None for t in text) else []
+      else:
+        text_list = [text] if text is not None else []
+      return GenerateResult(paths=paths, model_used=req.model, usage=usages, text=text_list)
     # Run variants independently: a batch tool should keep the images that succeeded
     # rather than discard everything (and orphan already-written files) on one failure.
     results: dict[int, list[Path]] = {}
     usages_by_idx: dict[int, list[Usage | None]] = {}
+    texts: dict[int, ModelText | None] = {}
     errors: dict[int, Exception] = {}
     with ThreadPoolExecutor(max_workers=min(req.n, self.max_parallel)) as ex:
       futures = {ex.submit(self._generate_single_image, self.req_for_index(req, i), i): i
@@ -194,17 +225,19 @@ class IImageGen(ABC):
       for future in as_completed(futures):
         i = futures[future]
         try:
-          results[i], usages_by_idx[i] = self._with_usage(future.result())
+          results[i], usages_by_idx[i], texts[i] = self._unpack(future.result())
         except Exception as e:  # noqa: BLE001 — re-raised (all-fail) or reported (partial) below
           errors[i] = e
     if not results:
       raise errors[min(errors)]  # all variants failed — surface the first (keeps provider-friendly mapping)
     ordered_paths: list[Path] = []
     ordered_indices: list[int] = []
+    ordered_text: list[ModelText | None] = []
     for i in sorted(results):
-      for p in results[i]:
+      for j, p in enumerate(results[i]):
         ordered_paths.append(p)
         ordered_indices.append(i)
+        ordered_text.append(texts[i] if j == 0 else None)
     error_msgs = [f"#{i + 1}: {type(errors[i]).__name__}: {errors[i]}" for i in sorted(errors)]
     # A failed call may still have been billed, and its usage is lost with the error: a None
     # for it leaves the generation's usage-priced cost unknown, so the estimate is recorded.
@@ -212,7 +245,8 @@ class IImageGen(ABC):
     for i in range(req.n):
       flat_usages.extend(usages_by_idx[i] if i in usages_by_idx else [None])
     return GenerateResult(paths=ordered_paths, model_used=req.model, errors=error_msgs,
-                          indices=ordered_indices, usage=flat_usages)
+                          indices=ordered_indices, usage=flat_usages,
+                          text=ordered_text if any(t is not None for t in ordered_text) else [])
 
   @staticmethod
   def req_for_index(req: GenerateRequest, i: int) -> GenerateRequest:

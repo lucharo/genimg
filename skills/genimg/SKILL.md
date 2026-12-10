@@ -23,7 +23,7 @@ description: Generate and edit raster images with the genimg CLI (OpenAI GPT Ima
 | Structured diagrams: arrows, labelled cells, fixed layout | `gdm:nb2` to explore, `gdm:nbp` for finals (see *Diagrams*) |
 | No API key, the user's ChatGPT subscription | `codex:image` |
 
-`genimg models` lists every model; `--aliases` adds the alias mappings.
+`genimg models` lists every model; `--aliases` adds the alias mappings. `genimg models --json` gives each model's aliases, resolutions, aspect ratios, pixel sizes, qualities, thinking levels, max inputs and unit prices.
 
 - **GPT Image 2.5:** `oai:gi2.5` (`gpt-image-2.5-sunburst`) and `oai:gi2.5-flare` generate and edit, and add `-q xhigh` and `-q max`. Availability depends on the endpoint, so the first real generation is what proves the model serves. On 2.5's cheaper price grid, `high` costs what gi2 `medium` does. The model comparisons in this skill were measured on gpt-image-2, not 2.5.
 - **Nano Banana 3:** `gdm:nb3` (`gemini-nano-banana-3`, GA 8 December 2026) renders up to 8K (`-r 8K`, about $0.34) plus custom `WIDTHxHEIGHT` (`-r 1440x900`), transparent RGBA cutouts (`--transparent`), multi-layer scene splits (all returned image parts save as `_layer0.png`, `_layer1.png`, …), binary mask edits (`--mask MASK.png` with `-i`), editable layered SVGs (`--svg`), and 0-thinking direct upscaling (`genimg upscale INPUT -r 4K`). It costs $0.034 at 1K (a quarter of `gdm:nbp`) and serves on Vertex AI's global endpoint only. `gdm:nb2.1` is the same price, up to 4K.
@@ -49,6 +49,7 @@ description: Generate and edit raster images with the genimg CLI (OpenAI GPT Ima
 | `--resolution` | `-r` | `512 1K 2K 4K 8K`, or `WIDTHxHEIGHT` | `gdm:nb3`: `1K 2K 4K 8K` + custom `WIDTHxHEIGHT` (no `-a`); `gdm:nb2.1`: `1K 2K 4K`; `gdm:nb2`: `512 1K 2K 4K`; `gdm:nbp`: `1K 2K 4K`; `gdm:nb2-lite`: `1K`; OpenAI: `1K 2K 4K` per the aspect rule (`gi1`/`gi1-mini`/`gi1.5`: `1K` only); `codex:image`: none |
 | `--quality` | `-q` | `low medium high auto`; `oai:gi2.5`/`gi2.5-flare` add `xhigh max` | OpenAI only; default `medium`; `high` is 30–90 s/image |
 | `--thinking` | | `minimal` \| `medium` \| `high` | `gdm:nb3`, `gdm:nb2.1` (default `medium`), `gdm:nb2`, `gdm:nb2-lite`; `medium` on `nb3`/`nb2.1` only |
+| `--thoughts` | | flag | Gemini only; asks for thought summaries, saved per image in the sidecar, `history --json` and the grid apart from the model's answer text (which is always saved) |
 | `--profile` | | `[profiles.NAME]` from `~/.config/genimg/config.toml` | must match the model's provider; default = provider's first profile, else env detection |
 | `--auth` | | `azure` \| `direct` | OpenAI only; forces a mode for one run |
 | `--region` | | e.g. `global`, `us-central1` | Google only |
@@ -57,8 +58,9 @@ description: Generate and edit raster images with the genimg CLI (OpenAI GPT Ima
 | `--grid` | `-g` | flag | with `-n >= 2`, also writes an HTML grid under `~/.genimg/grids/` |
 | `--open` | | flag | opens the grid (or the single image) in the browser; steals focus on macOS |
 | `--dry-run` | | flag | prints model, resolved size, cost and planned paths; no API call |
+| `--json` | | flag | stdout is only JSON: the plan with `--dry-run`, else the written paths, metadata path and cost; errors and warnings go to stderr |
 
-`codex:image` accepts none of `-q -r --thinking --auth --region --project --mode batch`; `-a` becomes a prompt request.
+`codex:image` accepts none of `-q -r --thinking --thoughts --auth --region --project --mode batch`; `-a` becomes a prompt request.
 
 ## Getting real variations
 
@@ -147,4 +149,4 @@ genimg "warm cinematic photo of a mountain cabin at night" -m gdm:nbp -o cabin.p
 
 - Before reporting spend, billing, provenance or speed, read [references/cost-and-provenance.md](references/cost-and-provenance.md).
 - Before cropping, matting out a background, slicing a sprite sheet, or embedding images in an HTML page of your own, read [references/post-processing.md](references/post-processing.md).
-- `genimg history` lists recent generations (`--json` gives absolute paths); `genimg history view` is a TUI for the user to browse every image.
+- `genimg history` lists recent generations (`--json` gives absolute paths and leaves out the C2PA manifests; `--full` keeps them); `genimg history view` is a TUI for the user to browse every image.

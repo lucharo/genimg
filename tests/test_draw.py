@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from _studio_server import start_studio
 from typer.testing import CliRunner
 
 from genimg import cli, draw, metadata
@@ -293,27 +294,16 @@ class OriginGuardTests(unittest.TestCase):
     self.assertFalse(draw._origin_allowed("https://evil.example", "localhost:8788"))
 
 
+class StudioServerHelperTests(unittest.TestCase):
+  def test_an_empty_auth_means_no_provider_is_configured(self) -> None:
+    studio, _ = start_studio(self, auth={})
+
+    self.assertEqual(studio.boot_data()["providers"], {})
+
+
 class GenerateHttpTests(unittest.TestCase):
   def setUp(self) -> None:
-    self.tmp = Path(tempfile.mkdtemp())
-    self._patches = [
-      patch.object(metadata, "GENIMG_HOME", self.tmp),
-      patch.object(metadata, "GEN_DIR", self.tmp / "generations"),
-      patch.object(draw.discovery, "load_fresh_cache", return_value=None),
-      patch.object(draw.auth_resolve, "all_info", return_value={
-        "google": AuthInfo("vertex", "env", "-", "GOOGLE_APPLICATION_CREDENTIALS", True),
-        "openai": AuthInfo("azure", "env", "-", "AZURE_OPENAI_API_KEY", True),
-        "codex": AuthInfo("unset", "-", "-", "-", False, "Run `codex login`")}),
-    ]
-    for p in self._patches:
-      p.start()
-      self.addCleanup(p.stop)
-    self.studio = draw.Studio([], "gdm:nb2")
-    self.httpd = draw._Server(("127.0.0.1", 0), draw._make_handler(self.studio))
-    self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-    self.thread.start()
-    self.addCleanup(self.httpd.server_close)
-    self.addCleanup(self.httpd.shutdown)
+    self.studio, self.httpd = start_studio(self)
 
   def test_prompt_only_request_starts_generation_without_image(self) -> None:
     self.studio.start_job = MagicMock(return_value="draw123")
@@ -641,6 +631,14 @@ class BootJsonTests(unittest.TestCase):
     self.assertIn('#studiogrid>.card{grid-column:1;min-height:0;overflow-y:auto}', draw.PAGE)
     self.assertIn('#generateBtn{position:sticky;bottom:0}', draw.PAGE)
 
+  def test_fit_button_uses_a_fit_to_content_glyph(self) -> None:
+    # #95 row 18: the maximise/fullscreen arrows promised a fullscreen mode that does not exist.
+    fit = draw.PAGE[draw.PAGE.index('data-act="zoomFit"'):]
+    fit = fit[:fit.index("</button>")]
+    self.assertIn('title="Fit to content (F)"', fit)
+    self.assertIn('<rect x="8" y="8" width="8" height="8" rx="1"/>', fit)
+    self.assertNotIn('<polyline points="15 3 21 3 21 9"/>', fit)
+
   def test_generated_panel_uses_one_persistent_right_rail(self) -> None:
     self.assertIn('class="trayframe"', draw.PAGE)
     self.assertIn('class="trayframe expanded"', draw.PAGE)
@@ -657,6 +655,21 @@ class StudioModelsTests(unittest.TestCase):
     aliases = [m["alias"] for m in models]
     for a in ("gdm:nb2", "gdm:nbp", "gdm:nb2-lite", "oai:gpt-image-2", "oai:gpt-image-1.5"):
       self.assertIn(a, aliases)
+
+  def test_labels_pair_the_short_alias_with_a_readable_model_name(self) -> None:
+    # #95 row 12: `oai:gpt-image-2.5-sunburst · gpt-image-2.5-sunburst` never matched the
+    # `oai:gi2.5` the docs use, and was cut off in the picker.
+    labels = {m["alias"]: m["label"] for m in draw._studio_models()}
+    picked = ("oai:gpt-image-2.5-sunburst", "oai:gpt-image-2.5-flare", "oai:gpt-image-1-mini",
+              "gdm:nb2", "gdm:nb2-lite", "codex:image")
+    self.assertEqual({alias: labels[alias] for alias in picked}, {
+      "oai:gpt-image-2.5-sunburst": "gi2.5 · GPT Image 2.5 Sunburst",
+      "oai:gpt-image-2.5-flare": "gi2.5-flare · GPT Image 2.5 Flare",
+      "oai:gpt-image-1-mini": "gi1-mini · GPT Image 1 Mini",
+      "gdm:nb2": "nb2 · Gemini 3.1 Flash Image",
+      "gdm:nb2-lite": "nb2-lite · Gemini 3.1 Flash Lite Image",
+      "codex:image": "codex:image · Codex subscription",  # the provider picks the model
+    })
 
   def test_resolution_controls_only_appear_for_models_that_support_them(self) -> None:
     models = {model["alias"]: model for model in draw._studio_models()}
@@ -1161,7 +1174,7 @@ global.document = {
   addEventListener() {},
   body: { appendChild() {} },
 };
-global.window = { devicePixelRatio: 1, addEventListener() {}, innerWidth: 1440, innerHeight: 900 };
+global.window = { devicePixelRatio: 1, addEventListener() {}, innerWidth: 1440, innerHeight: 900, matchMedia: () => ({ matches: false }) };
 global.ResizeObserver = class { observe() {} };
 global.requestAnimationFrame = (fn) => fn();
 global.setInterval = () => 0;

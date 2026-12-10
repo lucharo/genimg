@@ -28,12 +28,20 @@ genimg "PROMPT" [REF_PATHS...] [OPTIONS]
 | `--grid` | `-g` | | With 2 or more takes, also writes an HTML grid. |
 | `--open` | | | Opens the grid, or the image, in the browser. |
 | `--dry-run` | | | Prints model, size, cost and output path. No API call. Exits `1` when auth is not ready. |
+| `--json` | | | Prints only JSON on stdout: the plan with `--dry-run`, else the written paths, metadata path and recorded cost. Notes and errors go to stderr. |
 | `--quality` | `-q` | `low medium high auto`; GPT Image 2.5 adds `xhigh max` | OpenAI only. Default `medium`. |
 | `--auth` | | `azure` \| `direct` | OpenAI only. Forces an auth mode for this run. |
-| `--thinking` | | `minimal` \| `high` | Gemini 3.1 Flash Image and Flash Lite Image only. |
+| `--thinking` | | `minimal` \| `medium` \| `high` | Nano Banana 3, 2.1, 2 and 2 Lite only; `medium` on 3 and 2.1 only. |
+| `--thoughts` | | | Gemini only. Saves the model's thought summaries beside its answer text. See [Model-specific options](model-options.md#gemini). |
 | `--region` | | `global`, `us-central1`, … | Google only. Overrides the registry region. |
 | `--project` | | GCP project id | Google Vertex only. |
 
+- Model aliases and option values match whatever the case: `-m OAI:GI2 -r 2k -q HIGH` works.
+- An unknown model fails at once, with the nearest alias. A provider model id genimg's registry does
+  not list (`gpt-image-2.5`) is sent as-is, with a note naming the nearest alias.
+- `--input` and `REF_PATHS` must be image files (`.png .jpg .jpeg .webp .gif .heic .heif .bmp .tif
+  .tiff`; OpenAI takes fewer); a folder
+  or another file type fails before any call.
 - A flag the model cannot use fails before any API call, even with `--dry-run`.
   [Model-specific options](model-options.md) lists each family's flags.
 - A saved default the model cannot use is skipped. A flag you pass is never dropped.
@@ -68,7 +76,7 @@ genimg auth \
 | Flag | Effect |
 | --- | --- |
 | `--check` | Runs a tiny live generation per provider. Codex checks the login only. |
-| `--json` | JSON output. |
+| `--json` | JSON output. `models_listed` and `models_total` count the cached probes of registry models; a provider that picks its own model (`runtime_selected: true`, Codex) has `null` counts, and its `ok` is its readiness. |
 | `--modes` | Lists every auth mode and the env vars it detects. |
 
 ## genimg models { data-toc-label="models" }
@@ -89,9 +97,9 @@ genimg models clear-default
 | Flag or subcommand | Effect |
 | --- | --- |
 | `--refresh` | Probes again instead of reading the cache. |
-| `--aliases` | Includes alias-only entries. |
-| `--json` | JSON output. |
-| `set-default ALIAS` | Saves a default, so you can drop `--model`. Takes an alias or a model id. |
+| `--aliases` | Adds an aliases column to the table. |
+| `--json` | JSON output. Each model also lists its `aliases`, `resolutions`, `aspect_ratios`, `sizes` (pixel sizes, where the model has a fixed table), `qualities`, `thinking_levels`, `batch`, `max_inputs`, `billing` and `unit_price_usd` (per quality and resolution, at the default aspect ratio). |
+| `set-default ALIAS` | Saves a default, so you can drop `--model`. Takes an alias or a registered model id; add `--force` to save an id the registry does not list. |
 | `get-default` | Prints the saved default. |
 | `clear-default` | Removes it; `--model` is required again. |
 
@@ -111,7 +119,8 @@ genimg history view
 | --- | --- |
 | `--limit`, `-n` | Rows, 1 to 200. Default 20. |
 | `--summary` | Total spend instead of rows. |
-| `--json` | JSON output. |
+| `--json` | JSON output, without each image's C2PA manifest. |
+| `--full` | With `--json`, keeps the manifests. |
 | `view` | Browses every generation in the terminal with image previews. `yi` copies the image, `yp` its path, `?` lists keys. Without a terminal it exits `1`; use `--json`. |
 
 ## genimg cost { data-toc-label="cost" }
@@ -153,10 +162,10 @@ genimg draw [PATHS...] \
 
 | Flag | Effect |
 | --- | --- |
-| `PATHS` | Images or folders to load. |
+| `PATHS` | Images or folders to load. A path that does not exist exits `1`. |
 | `--port` | Default `8788`; moves up if busy. |
 | `--host` | Default `127.0.0.1`. Use your LAN or Tailscale IP to draw from a tablet. |
-| `--model`, `-m` | Starting model. Default: your saved default, else `gdm:nb2`. |
+| `--model`, `-m` | Starting model. Default: your saved default, else `gdm:nb2`. An unknown model exits `1`; a model the studio cannot edit with starts on `gdm:nb2` with a warning. |
 | `--no-open` | Does not open the browser. |
 
 !!! warning "`--host` shares your credentials"
@@ -201,12 +210,19 @@ genimg skills path [SKILL]
 | `1` | Usage or config error: bad flag combination, unknown model or profile, auth not ready on `--dry-run` |
 | `2` | The parser rejected the command line, or a generation failed |
 
+- `genimg` with no arguments prints help and exits `0`.
 - A one-word prompt that reads as a command (`help`, `list`, a typo of `models`) exits `2` instead
   of generating. `genimg -- WORD` generates it.
 - An empty prompt exits `2`.
 - A `2` alone does not prove a request reached the provider.
-- `--json` forms print only JSON. Other output is for people and may shorten your home directory to
-  `~`.
+- An OpenAI or Azure image request that sends nothing back for 300 seconds is tried once more, then
+  fails with exit `2` and a message naming the limit. Codex runs have their own five-minute limit
+  and no retry.
+- Errors go to stderr. A generation also sends its notes, warnings and progress there, so stdout
+  carries only the plan and results. Readouts such as `genimg auth` print their hints on stdout as
+  part of the table.
+- `--json` forms print only JSON on stdout, with absolute paths. Other output is for people and may
+  shorten your home directory to `~`.
 
 ## Files
 
@@ -214,6 +230,6 @@ genimg skills path [SKILL]
 | --- | --- |
 | `~/.config/genimg/config.toml` | Defaults and `[profiles.*]`. Move with `GENIMG_CONFIG_HOME`. |
 | `~/.genimg/generations/` | Images. Move `~/.genimg` with `GENIMG_HOME`. |
-| `~/.genimg/metadata/<id>.json` | One file per generation: prompt, model, params, deltas, cost, provenance. |
+| `~/.genimg/metadata/<id>.json` | One file per generation: prompt, model, params, deltas, cost, provenance, and Gemini's text and thoughts per image. |
 | `~/.genimg/grids/` | HTML grids |
 | `~/.cache/genimg/models.json` | The `genimg models` cache |
