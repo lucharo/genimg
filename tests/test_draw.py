@@ -1068,7 +1068,7 @@ class StudioVisionModesTests(unittest.TestCase):
 
     js_src = draw.PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
     # Expose internal helpers at the end of the IIFE for direct behavioral testing without modifying draw.PAGE.
-    hook = "globalThis.__DRAW_TEST__ = { S, IMGS, flatten, pdown, pmove, pup, toWorld, loadLayeredResult, getRev: () => canvasRev };"
+    hook = "globalThis.__DRAW_TEST__ = { S, IMGS, flatten, generate, pdown, pmove, pup, toWorld, loadLayeredResult, getRev: () => canvasRev };"
     idx = js_src.rfind("})();")
     self.assertGreater(idx, 0)
     instrumented = js_src[:idx] + "\n" + hook + "\n" + js_src[idx:]
@@ -1244,7 +1244,25 @@ T.pup();
 pendingImgs.forEach((im) => { im.naturalWidth = 100; im.naturalHeight = 100; im.onload(); });
 out.keptOriginalItem = T.S.items.length === 1 && T.S.items[0].name === "Base";
 out.keptNewStroke = T.S.strokes.length === 1;
-console.log(JSON.stringify(out));
+
+// 3. Verify active mask with no visible canvas content is rejected (never submitted as unmasked txt2img),
+//    while ordinary text-to-image on an empty canvas without mask strokes still submits.
+const fetchCalls = [];
+global.fetch = async (url, opts) => {
+  fetchCalls.push({ url, body: JSON.parse(opts.body) });
+  return { ok: true, status: 200, json: async () => ({ job_id: "j-txt" }) };
+};
+(async () => {
+  T.S.items = []; T.S.strokes = [];
+  T.S.prompt = "Replace sky with sunset";
+  T.S.maskStrokes = [{ mask: true, size: 24, pts: [[0, 0], [10, 10]] }];
+  await T.generate();
+  out.blockedMaskWithoutBase = fetchCalls.length === 0;
+  T.S.maskStrokes = [];
+  await T.generate();
+  out.allowedPlainTxt2Img = fetchCalls.length === 1 && fetchCalls[0].body.image === null && !fetchCalls[0].body.mask;
+  console.log(JSON.stringify(out));
+})();
 """
     js_file = self.tmp / "draw_instrumented.js"
     harness_file = self.tmp / "draw_harness.js"
@@ -1263,6 +1281,9 @@ console.log(JSON.stringify(out));
     # Async loadLayeredResult did not clobber edits made mid-load
     self.assertTrue(data["keptOriginalItem"], data)
     self.assertTrue(data["keptNewStroke"], data)
+    # Active mask without visible base content blocked; ordinary txt2img allowed
+    self.assertTrue(data["blockedMaskWithoutBase"], data)
+    self.assertTrue(data["allowedPlainTxt2Img"], data)
 
 
 if __name__ == "__main__":
