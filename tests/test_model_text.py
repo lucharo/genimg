@@ -308,7 +308,18 @@ class ThoughtsFlagCliTests(unittest.TestCase):
 
     self.assertEqual(result.exit_code, 0, result.output)
     params = next(line for line in result.output.splitlines() if "params" in line)
-    self.assertEqual(params.split(), ["params", "n=1", "thoughts"])
+    self.assertEqual(params.split(), ["params", "n=1", "r=1K", "(provider", "default)", "thoughts",
+                                      "region=global", "(default)"])
+
+  def test_json_dry_run_plan_records_thoughts(self) -> None:
+    with (
+      patch.object(cli.config, "load", return_value={}),
+      patch.object(cli.auth_resolve, "info", return_value=_google_auth()),
+    ):
+      result = CliRunner().invoke(cli._app, ["a fox", "-m", "gdm:nb2", "--thoughts", "--json", "--dry-run"])
+
+    self.assertEqual(result.exit_code, 0, result.output)
+    self.assertIs(json.loads(result.stdout)["thoughts"], True)
 
   def test_thoughts_on_openai_is_rejected_before_any_call(self) -> None:
     with (
@@ -318,8 +329,8 @@ class ThoughtsFlagCliTests(unittest.TestCase):
       result = CliRunner().invoke(cli._app, ["a fox", "-m", "oai:gi2", "--thoughts", "--dry-run"])
 
     self.assertEqual(result.exit_code, 1)
-    self.assertIn("--thoughts is Gemini-only; provider='openai' returns no thought summaries. "
-                  "Drop the flag or use -m gdm:nb2.", " ".join(result.output.split()))
+    self.assertIn("--thoughts is not supported on provider 'openai'; drop the flag, or use a Gemini model (-m gdm:nb2).",
+                  " ".join(result.output.split()))
     run_generate.assert_not_called()
 
 

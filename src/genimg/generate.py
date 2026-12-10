@@ -26,7 +26,9 @@ def generate(req: GenerateRequest, *, profile: str | None = None, auth_mode: str
     "model": spec.model_id,
     "region": req.region or spec.region,
   })
-  result = provider.make(auth).generate(resolved_req)
+  # --project reaches the client that sends the request (the generator reads its own project).
+  make_kw = {"project": req.project} if req.project and "project" in provider.flags else {}
+  result = provider.make(auth, **make_kw).generate(resolved_req)
   if result.cost_usd is None:
     from . import cost
     result.cost_usd = cost.billed(provider=spec.provider, model_id=spec.model_id,
