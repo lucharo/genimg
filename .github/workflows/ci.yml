@@ -28,6 +28,8 @@ jobs:
       - run: uv sync
       - name: Ruff lint
         run: uv run ruff check .
+      - name: Claim-expiry script tests
+        run: node --test .github/scripts/claim-expiry.test.mjs
 
   test:
     runs-on: ubuntu-latest

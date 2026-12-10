@@ -1,0 +1,43 @@
+# Claim expiry: removes the `claimed` label from issues whose claim has lapsed and says so in a comment, so another
+# agent or person can pick them up. .github/scripts/claim-expiry.mjs says what a claim is and how its lease is read.
+#
+# Repository variables: CLAIM_LEASE_HOURS (default 24) is the lease for a claim with no "until" and for each push to a
+# linked pull request; CLAIM_EXPIRY=off stops this workflow; LINUX_RUNNER picks the runner (default GitHub's).
+# Run by hand with dry_run to see what it would free.
+name: Claim expiry
+on:
+  schedule:
+    - cron: "37 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Report what would be freed without changing anything
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+concurrency:
+  group: claim-expiry
+  cancel-in-progress: false
+jobs:
+  expire:
+    if: ${{ vars.CLAIM_EXPIRY != 'off' }}
+    runs-on: ${{ fromJSON(vars.LINUX_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts/claim-expiry.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Free lapsed claims
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CLAIM_LEASE_HOURS: ${{ vars.CLAIM_LEASE_HOURS || '24' }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+        run: node .github/scripts/claim-expiry.mjs
