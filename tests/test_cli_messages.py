@@ -220,6 +220,12 @@ class DryRunPlanTests(unittest.TestCase):
     params = next(line for line in result.stdout.splitlines() if "params" in line)
     self.assertEqual(_flat(params), "params n=1 r=1K (provider default) a=16:9 region=us-central1 project=my-proj")
 
+  def test_json_plan_carries_the_same_region_and_project(self) -> None:
+    import json
+    result, _ = _dry_run("a fox", "-m", "gdm:nb2", "--region", "us-central1", "--project", "my-proj", "--json")
+    plan = json.loads(result.stdout)
+    self.assertEqual((plan["region"], plan["project"]), ("us-central1", "my-proj"))
+
   def test_vertex_plan_shows_the_profile_project_and_registry_region(self) -> None:
     vertex = AuthInfo("vertex", "env", "proj-from-sa", "GOOGLE_APPLICATION_CREDENTIALS", True)
     result, _ = _dry_run("a fox", "-m", "gdm:nb2", "-r", "2K", auth=vertex)

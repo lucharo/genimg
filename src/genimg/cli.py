@@ -365,11 +365,14 @@ def _run(
     params.append(f"a={aspect_ratio}{'' if aspect_was_explicit else ' (default)'}")
   if thinking_level:
     params.append(f"thinking={thinking_level}")
+  plan_region = plan_project = None
   if {"region", "project"} <= provider.flags:
-    params.append(f"region={region or spec.region or 'global'}{'' if region else ' (default)'}")
+    plan_region = region or spec.region or "global"
+    params.append(f"region={plan_region}{'' if region else ' (default)'}")
     vertex_project = auth_info.endpoint if auth_info.mode.startswith("vertex") and auth_info.endpoint != "-" else None
-    if project or vertex_project:
-      params.append(f"project={project or vertex_project}")
+    plan_project = project or vertex_project
+    if plan_project:
+      params.append(f"project={plan_project}")
 
   resolved_size = caps.resolved_size(resolution, aspect_ratio)
   est_cost = cost.estimate(provider=spec.provider, model_id=spec.model_id, n=n,
@@ -445,6 +448,7 @@ def _run(
         "deltas": deltas if deltas else None,
         "quality": effective_q, "resolution": resolution, "aspect_ratio": aspect_ratio,
         "thinking": thinking_level, "size": resolved_size,
+        "region": plan_region, "project": plan_project,
         "billing": provider.billing,
         "estimated_cost_usd": None if provider.billing == "subscription" else est_cost,
         "outputs": [_abs(p) for p in planned_paths],
