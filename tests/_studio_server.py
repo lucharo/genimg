@@ -23,14 +23,16 @@ READY_AUTH = {
 
 
 def start_studio(case: unittest.TestCase, sources: list[Path] | None = None,
-                 default_model: str = "gdm:nb2") -> tuple[draw.Studio, draw._Server]:
-  """Serve a Studio for `sources` until `case` ends; returns the studio and its server."""
+                 default_model: str = "gdm:nb2",
+                 auth: dict[str, AuthInfo] | None = None) -> tuple[draw.Studio, draw._Server]:
+  """Serve a Studio for `sources` until `case` ends; returns the studio and its server.
+  `auth` replaces READY_AUTH (provider name to AuthInfo)."""
   tmp = Path(tempfile.mkdtemp())
   patches = [
     patch.object(metadata, "GENIMG_HOME", tmp),
     patch.object(metadata, "GEN_DIR", tmp / "generations"),
     patch.object(draw.discovery, "load_fresh_cache", return_value=None),
-    patch.object(draw.auth_resolve, "all_info", return_value=dict(READY_AUTH)),
+    patch.object(draw.auth_resolve, "all_info", return_value=dict(READY_AUTH if auth is None else auth)),
   ]
   for p in patches:
     p.start()
