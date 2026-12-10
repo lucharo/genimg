@@ -162,14 +162,21 @@ def _encode_mask_pair(base_path: Path, mask_path: Path) -> tuple[bytes, bytes]:
   return base_buf.getvalue(), mask_buf.getvalue()
 
 
+def needs_two_step_8k_one(path: Path) -> bool:
+  """True when one input is below Nano Banana 3's direct 8K upscale floor (~2.1 MP or 4096px long edge)."""
+  with Image.open(path) as raw:
+    w, h = ImageOps.exif_transpose(raw).size
+  return w * h < _UPSCALE_8K_MIN_PIXELS and max(w, h) < _UPSCALE_8K_MIN_LONG_EDGE
+
+
 def needs_two_step_8k(paths: list[Path]) -> bool:
   """True when any input is below Nano Banana 3's direct 8K upscale floor (~2.1 MP or 4096px long edge)."""
-  for p in paths:
-    with Image.open(p) as raw:
-      w, h = ImageOps.exif_transpose(raw).size
-    if w * h < _UPSCALE_8K_MIN_PIXELS and max(w, h) < _UPSCALE_8K_MIN_LONG_EDGE:
-      return True
-  return False
+  return any(needs_two_step_8k_one(p) for p in paths)
+
+
+def count_two_step_8k(paths: list[Path]) -> int:
+  """Count how many inputs require an intermediate 2K pass before 8K upsampling."""
+  return sum(1 for p in paths if needs_two_step_8k_one(p))
 
 
 def _write_inline_part(part: Any, target: Path) -> Path:
@@ -211,6 +218,10 @@ class GeminiImageGen(IImageGen):
       raise RuntimeError(f"{req.model} does not support editable SVG layering (--svg). Use gdm:nb3.")
     if req.task == "upscale" and not caps.upscale_resolutions:
       raise RuntimeError(f"{req.model} does not support direct upscaling. Use gdm:nb3.")
+    if req.task == "upscale" and (req.n != 1 or req.mode == "batch"):
+      raise RuntimeError("direct upscaling requires n=1 (pass multiple files as inputs, not -n).")
+    if req.mode == "batch" and (req.task == "svg_layering" or req.mask is not None):
+      raise RuntimeError("--mode batch is not supported with --svg or --mask; use the default parallel mode.")
     if req.resolution and parse_custom_size(req.resolution) is not None and not caps.custom_size:
       raise RuntimeError(f"{req.model} does not support custom WIDTHxHEIGHT resolution. Use gdm:nb3.")
     try:
@@ -219,14 +230,17 @@ class GeminiImageGen(IImageGen):
       raise self._friendly(e, req) from e
 
   @staticmethod
-  def _config(req: GenerateRequest) -> types.GenerateContentConfig:
+  def _config(req: GenerateRequest, *, vertex: bool = True) -> types.GenerateContentConfig:
     image_kwargs: dict[str, Any] = {}
     if req.task == "upscale":
       image_kwargs["task"] = types.ImageTask.UPSCALE
       image_kwargs["image_size"] = req.resolution or "2K"
       if req.transparent:
         image_kwargs["background"] = "TRANSPARENT"
-        image_kwargs["image_output_options"] = types.ImageConfigImageOutputOptions(mime_type="image/png")
+        if vertex:
+          # Developer API (direct) rejects image_output_options and returns PNG natively
+          # when background=TRANSPARENT with an unset output format.
+          image_kwargs["image_output_options"] = types.ImageConfigImageOutputOptions(mime_type="image/png")
       http_options = (types.HttpOptions(timeout=_LONG_CALL_TIMEOUT_MS)
                       if image_kwargs["image_size"] == "8K" else None)
       return types.GenerateContentConfig(
@@ -245,7 +259,8 @@ class GeminiImageGen(IImageGen):
         image_kwargs["image_size"] = req.resolution
     if req.transparent:
       image_kwargs["background"] = "TRANSPARENT"
-      image_kwargs["image_output_options"] = types.ImageConfigImageOutputOptions(mime_type="image/png")
+      if vertex:
+        image_kwargs["image_output_options"] = types.ImageConfigImageOutputOptions(mime_type="image/png")
     http_options = (types.HttpOptions(timeout=_LONG_CALL_TIMEOUT_MS)
                     if req.task == "svg_layering" or req.resolution == "8K" else None)
     return types.GenerateContentConfig(
@@ -262,7 +277,11 @@ class GeminiImageGen(IImageGen):
       if req.input is None:
         raise RuntimeError("--mask requires --input (-i) specifying the base image.")
       base_bytes, mask_bytes = _encode_mask_pair(req.input, req.mask)
-      contents: list = [
+      contents: list = []
+      for idx, (before, after) in enumerate(req.examples, 1):
+        contents.extend([f"Example {idx} input:", Image.open(before),
+                         f"Example {idx} output:", Image.open(after)])
+      contents.extend([
         types.Part(
           inline_data=types.Blob(data=base_bytes, mime_type="image/png"),
           image_metadata=types.ImageMetadata(reference_type=types.ImageReferenceType.BASE_IMAGE),
@@ -271,7 +290,7 @@ class GeminiImageGen(IImageGen):
           inline_data=types.Blob(data=mask_bytes, mime_type="image/png"),
           image_metadata=types.ImageMetadata(reference_type=types.ImageReferenceType.MASK),
         ),
-      ]
+      ])
       for ref in req.refs:
         contents.append(Image.open(ref))
       contents.append(head)
@@ -297,17 +316,18 @@ class GeminiImageGen(IImageGen):
     return contents
 
   def _upscale(self, req: GenerateRequest) -> tuple[list[Path], list[Usage | None]]:
-    """Direct upsampling (task=UPSCALE) for 1..14 inputs; auto-chains 2K → 8K for sub-2K inputs."""
+    """Direct upsampling (task=UPSCALE) for 1..14 inputs; auto-chains 2K → 8K only for sub-2K inputs."""
     inputs = ([req.input] if req.input else []) + list(req.refs)
     if not inputs:
       raise RuntimeError("upscale requires at least one input image.")
     client = self._client(req.region)
+    vertex = bool(getattr(client, "vertexai", False))
     ep = endpoint_of(client)
     usages: list[Usage | None] = []
 
     def run_pass(src_paths: list[Path], target_req: GenerateRequest, out_paths: list[Path]) -> list[Path]:
       parts = [_image_part_from_path(p) for p in src_paths]
-      resp = self._call_with_retry(client, target_req.model, parts, self._config(target_req))
+      resp = self._call_with_retry(client, target_req.model, parts, self._config(target_req, vertex=vertex))
       media = [p for p in (resp.parts or []) if p.inline_data is not None]
       if len(media) < len(src_paths):
         raise RuntimeError(f"Upscale returned {len(media)}/{len(src_paths)} image(s).")
@@ -316,13 +336,21 @@ class GeminiImageGen(IImageGen):
       return saved
 
     final_outs = [self.numbered_path(req.output, j, len(inputs)) for j in range(len(inputs))]
-    if req.resolution == "8K" and needs_two_step_8k(inputs):
-      with tempfile.TemporaryDirectory(prefix="genimg-upscale-2k-") as tmp:
-        mid_outs = [Path(tmp) / f"mid_{j}.png" for j in range(len(inputs))]
-        step1_req = req.model_copy(update={"resolution": "2K"})
-        mid_paths = run_pass(inputs, step1_req, mid_outs)
-        saved = run_pass(mid_paths, req, final_outs)
-      return saved, usages
+    if req.resolution == "8K":
+      small_indices = [j for j, p in enumerate(inputs) if needs_two_step_8k_one(p)]
+      if small_indices:
+        with tempfile.TemporaryDirectory(prefix="genimg-upscale-2k-") as tmp:
+          small_srcs = [inputs[j] for j in small_indices]
+          mid_outs = [Path(tmp) / f"mid_{k}.png" for k in range(len(small_indices))]
+          step1_req = req.model_copy(update={"resolution": "2K"})
+          mid_paths = run_pass(small_srcs, step1_req, mid_outs)
+          # Preserve original order: replace only the sub-2K inputs with their 2K intermediates,
+          # leaving already-eligible >=2K/4K inputs untouched.
+          step2_inputs = list(inputs)
+          for j, mid in zip(small_indices, mid_paths):
+            step2_inputs[j] = mid
+          saved = run_pass(step2_inputs, req, final_outs)
+        return saved, usages
 
     saved = run_pass(inputs, req, final_outs)
     return saved, usages
@@ -331,7 +359,8 @@ class GeminiImageGen(IImageGen):
     if req.task == "upscale":
       return self._upscale(req)
     client = self._client(req.region)
-    resp = self._call_with_retry(client, req.model, self._contents(req.prompt, req), self._config(req))
+    vertex = bool(getattr(client, "vertexai", False))
+    resp = self._call_with_retry(client, req.model, self._contents(req.prompt, req), self._config(req, vertex=vertex))
     out = self.numbered_path(req.output, i, req.n)
     out.parent.mkdir(parents=True, exist_ok=True)
     usage = usage_from(resp, endpoint_of(client))
@@ -348,14 +377,15 @@ class GeminiImageGen(IImageGen):
     if req.task == "svg_layering":
       svg_parts = [p for p in media_parts if (p.inline_data.mime_type or "").lower() == "image/svg+xml"]
       raster_parts = [p for p in media_parts if p not in svg_parts]
+      preview_out = out.with_name(f"{out.stem}_preview.png")
       saved: list[Path] = []
       if svg_parts:
         saved.append(_write_inline_part(svg_parts[0], out.with_suffix(".svg")))
         if raster_parts:
-          saved.append(_write_inline_part(raster_parts[0], out.with_name(f"{out.stem}_preview.png")))
+          saved.append(_write_inline_part(raster_parts[0], preview_out))
       else:
         print("[genimg/google] warning: SVG part omitted by model; saving composite PNG preview only.")
-        saved.append(_write_inline_part(raster_parts[0], out.with_suffix(".png")))
+        saved.append(_write_inline_part(raster_parts[0], preview_out))
       return saved, usage
 
     if len(media_parts) == 1:
@@ -377,12 +407,13 @@ class GeminiImageGen(IImageGen):
     Multi-image output is prompt-instructed, i.e. best-effort: partial results are
     kept with a warning rather than discarded."""
     client = self._client(req.region)
+    vertex = bool(getattr(client, "vertexai", False))
     header = f"Generate exactly {req.n} separate images"
     if req.diverse:
       header += (", each a deliberately different interpretation — vary style, "
                  "composition, palette, and mood; no two alike")
     resp = self._call_with_retry(client, req.model, self._contents(f"{header}: {req.prompt}", req),
-                                 self._config(req))
+                                 self._config(req, vertex=vertex))
     paths: list[Path] = []
     for part in resp.parts:
       if part.inline_data is not None and len(paths) < req.n:

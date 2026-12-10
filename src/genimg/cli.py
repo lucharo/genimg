@@ -954,10 +954,11 @@ def upscale_cmd(
       _die(f"not a readable image: {p}")
 
   from .providers import google as gp
-  two_step = resolution == "8K" and gp.needs_two_step_8k(paths)
+  small_count = gp.count_two_step_8k(paths) if resolution == "8K" else 0
+  two_step = small_count > 0
   est_cost = cost.estimate(provider=spec.provider, model_id=spec.model_id, n=len(paths), resolution=resolution)
   if two_step and est_cost is not None:
-    step1 = cost.estimate(provider=spec.provider, model_id=spec.model_id, n=len(paths), resolution="2K")
+    step1 = cost.estimate(provider=spec.provider, model_id=spec.model_id, n=small_count, resolution="2K")
     if step1 is not None:
       est_cost += step1
 
@@ -1228,15 +1229,24 @@ _RESOLUTION_VALUES = set(providers.base.ALL_RESOLUTIONS)
 _ASPECT_VALUES = set(providers.base.ALL_ASPECTS)
 
 
+def _split_example_pair(item: str) -> tuple[str, str]:
+  """Split `BEFORE:AFTER` without breaking Windows drive letters like `C:\\a.png:D:\\b.png`."""
+  # Skip an optional leading Windows drive letter (`X:` followed by `/` or `\`).
+  start = 2 if len(item) >= 3 and item[0].isalpha() and item[1] == ":" and item[2] in ("/", "\\") else 0
+  sep = item.find(":", start)
+  if sep < 0:
+    _die(f"--example must be BEFORE:AFTER (two paths separated by ':'), got {item!r}")
+  before_s, after_s = item[:sep], item[sep + 1:]
+  if not before_s.strip() or not after_s.strip():
+    _die(f"--example must name both before and after paths (BEFORE:AFTER), got {item!r}")
+  return before_s, after_s
+
+
 def _parse_examples(raw: list[str] | None) -> list[tuple[Path, Path]]:
   """Parse repeatable `--example BEFORE:AFTER` arguments into (before, after) path pairs."""
   pairs: list[tuple[Path, Path]] = []
   for item in raw or []:
-    if ":" not in item:
-      _die(f"--example must be BEFORE:AFTER (two paths separated by ':'), got {item!r}")
-    before_s, after_s = item.split(":", 1)
-    if not before_s.strip() or not after_s.strip():
-      _die(f"--example must name both before and after paths (BEFORE:AFTER), got {item!r}")
+    before_s, after_s = _split_example_pair(item)
     pairs.append((Path(before_s), Path(after_s)))
   return pairs
 
@@ -1328,6 +1338,8 @@ def _validate_provider_flags(
       _die("--mask requires --input (-i) specifying the base image.")
     if svg:
       _die("--mask cannot be combined with --svg.")
+    if mode == "batch":
+      _die("--mode batch is not supported with --mask; use the default parallel mode.")
     if resolution in ("4K", "8K"):
       _die("binary mask editing caps at 2K (~4.2 MP); drop -r 4K/8K.")
 
@@ -1337,6 +1349,8 @@ def _validate_provider_flags(
   if svg:
     if not caps.svg_layering:
       _die(f"{model_id} does not support editable SVG layering (--svg). Use -m gdm:nb3.")
+    if mode == "batch":
+      _die("--mode batch is not supported with --svg; use the default parallel mode.")
     if resolution in ("4K", "8K"):
       _die("--svg raster layers cap at 2K; pass -r 1K, -r 2K, custom WIDTHxHEIGHT, or omit -r.")
 

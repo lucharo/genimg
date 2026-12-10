@@ -14,7 +14,7 @@ from PIL import Image
 from rich.console import Console
 from typer.testing import CliRunner
 
-from genimg import cli, metadata, providers
+from genimg import cli, grid, metadata, providers
 from genimg.generate import generate
 from genimg.interfaces import GenerateRequest
 from genimg.providers import base as pbase
@@ -193,6 +193,47 @@ class GeminiVisionModesTests(unittest.TestCase):
     metadata.embed_into_images(meta)
     self.assertEqual(meta["task"], "svg_layering")
     self.assertEqual(meta["outputs"][0]["format"], "svg")
+    self.assertTrue(grid._data_uri(out).startswith("data:image/svg+xml;base64,"))
+
+  def test_svg_fallback_without_svg_part_does_not_overwrite_input_png(self) -> None:
+    png_bytes = _png_bytes((100, 100), color=(99, 88, 77))
+    client = _RecordingGeminiClient([_gemini_resp([gtypes.Part.from_bytes(data=png_bytes, mime_type="image/png")])])
+    src = _make_png(self.tmp / "diagram.png", (100, 100), color=(1, 2, 3))
+    src_before = src.read_bytes()
+    out = self.tmp / "diagram.svg"
+    req = GenerateRequest(prompt="convert", output=out, model="gdm:nb3", input=src, task="svg_layering")
+    with patch.object(gp, "get_client", return_value=client):
+      res = generate(req)
+    self.assertEqual(res.paths, [self.tmp / "diagram_preview.png"])
+    self.assertEqual(src.read_bytes(), src_before)
+
+  def test_transparent_omits_image_output_options_on_direct_api(self) -> None:
+    from google.genai import models as gmodels
+
+    req = GenerateRequest(prompt="cutout", output=self.tmp / "c.png", model="gemini-nano-banana-3", transparent=True)
+    direct_cfg = gp.GeminiImageGen._config(req, vertex=False)
+    self.assertEqual(direct_cfg.image_config.background, gtypes.Background.TRANSPARENT)
+    self.assertIsNone(direct_cfg.image_config.image_output_options)
+    # Must serialize through google-genai's Developer API (mldev) transformer without ValueError.
+    mldev_wire = gmodels._ImageConfig_to_mldev(direct_cfg.image_config)
+    self.assertEqual(mldev_wire["background"], gtypes.Background.TRANSPARENT)
+
+    vertex_cfg = gp.GeminiImageGen._config(req, vertex=True)
+    self.assertEqual(vertex_cfg.image_config.image_output_options.mime_type, "image/png")
+
+  def test_mask_combined_with_examples_includes_both(self) -> None:
+    ex_b = _make_png(self.tmp / "eb.png")
+    ex_a = _make_png(self.tmp / "ea.png")
+    base = _make_png(self.tmp / "base.png", (128, 96))
+    msk = _make_png(self.tmp / "msk.png", (128, 96), mode="L", color=255)
+    req = GenerateRequest(prompt="swap", output=self.tmp / "out.png", model="gdm:nb3",
+                          input=base, mask=msk, examples=[(ex_b, ex_a)])
+    contents = gp.GeminiImageGen._contents("swap", req)
+    self.assertEqual(contents[0], "Example 1 input:")
+    self.assertEqual(contents[2], "Example 1 output:")
+    self.assertEqual(contents[4].image_metadata.reference_type, gtypes.ImageReferenceType.BASE_IMAGE)
+    self.assertEqual(contents[5].image_metadata.reference_type, gtypes.ImageReferenceType.MASK)
+    self.assertEqual(contents[6], "swap")
 
   def test_binary_mask_tags_base_and_mask_and_checks_dimensions(self) -> None:
     base = _make_png(self.tmp / "base.png", (128, 96), mode="RGBA")
@@ -299,6 +340,37 @@ class GeminiVisionModesTests(unittest.TestCase):
     self.assertEqual(client_8k.calls[1]["config"].http_options.timeout, gp._LONG_CALL_TIMEOUT_MS)
     self.assertAlmostEqual(res_8k.cost_usd, (1680 + 11340) * 30.0 / 1_000_000)
 
+  def test_mixed_8k_upscale_only_preprocesses_sub_2k_inputs_and_rejects_n_gt_1(self) -> None:
+    small = _make_png(self.tmp / "small.png", (512, 512), color=(10, 10, 10))
+    big = _make_png(self.tmp / "big.png", (2048, 1200), color=(200, 100, 50))
+    big_bytes = big.read_bytes()
+    out = self.tmp / "mix.png"
+
+    # n > 1 on upscale is rejected cleanly before any API call.
+    with self.assertRaisesRegex(RuntimeError, "n=1"):
+      gp.GeminiImageGen().generate(
+        GenerateRequest(prompt="", output=out, model="gemini-nano-banana-3",
+                        input=small, resolution="4K", task="upscale", n=2)
+      )
+
+    # Mixed [big, small]: step 1 receives ONLY small (1 image); step 2 receives [original big, 2K small].
+    mid_small = _png_bytes((128, 128), color=(33, 44, 55))
+    resp_2k = _gemini_resp([gtypes.Part.from_bytes(data=mid_small, mime_type="image/png")],
+                           prompt_tokens=None, out_image=1680)
+    resp_8k = _gemini_resp([
+      gtypes.Part.from_bytes(data=_png_bytes((64, 64)), mime_type="image/png"),
+      gtypes.Part.from_bytes(data=_png_bytes((64, 64)), mime_type="image/png"),
+    ], prompt_tokens=None, out_image=22680)
+    client = _RecordingGeminiClient([resp_2k, resp_8k])
+    with patch.object(gp, "get_client", return_value=client):
+      res = generate(GenerateRequest(prompt="", output=out, model="gdm:nb3",
+                                     input=big, refs=[small], resolution="8K", task="upscale"))
+    self.assertEqual(res.paths, [self.tmp / "mix_1.png", self.tmp / "mix_2.png"])
+    self.assertEqual(len(client.calls[0]["contents"]), 1)  # only the sub-2K image went through 2K
+    self.assertEqual(len(client.calls[1]["contents"]), 2)
+    self.assertEqual(client.calls[1]["contents"][0].inline_data.data, big_bytes)  # untouched original 4K/2K
+    self.assertEqual(client.calls[1]["contents"][1].inline_data.data, mid_small)  # 2K intermediate in original slot
+
 
 class CLIVisionValidationAndSubcommandTests(unittest.TestCase):
   def setUp(self) -> None:
@@ -337,7 +409,9 @@ class CLIVisionValidationAndSubcommandTests(unittest.TestCase):
       {"mask": self.b},                              # missing --input
       {"input": self.a, "mask": self.b, "svg": True},
       {"input": self.a, "mask": self.b, "resolution": "4K"},
+      {"input": self.a, "mask": self.b, "mode": "batch"},
       {"svg": True, "resolution": "4K"},
+      {"svg": True, "mode": "batch"},
     ):
       with self.subTest(**kwargs):
         with self.assertRaises(typer.Exit):
@@ -345,7 +419,15 @@ class CLIVisionValidationAndSubcommandTests(unittest.TestCase):
 
   def test_parse_examples_validation(self) -> None:
     self.assertEqual(cli._parse_examples([f"{self.a}:{self.b}"]), [(self.a, self.b)])
-    for bad in ("no-colon", ":only-after", "only-before:"):
+    self.assertEqual(
+      cli._split_example_pair(r"C:\images\before.png:D:\images\after.png"),
+      (r"C:\images\before.png", r"D:\images\after.png"),
+    )
+    self.assertEqual(
+      cli._split_example_pair("C:/images/before.png:C:/images/after.png"),
+      ("C:/images/before.png", "C:/images/after.png"),
+    )
+    for bad in ("no-colon", ":only-after", "only-before:", r"C:\only-one-path.png"):
       with self.subTest(bad=bad):
         with self.assertRaises(typer.Exit):
           cli._parse_examples([bad])

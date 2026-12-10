@@ -414,7 +414,7 @@ __TOURNEY_DIALOG__
 def _data_uri(path: Path) -> str:
   ext = path.suffix.lower()
   mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-          ".gif": "image/gif", ".webp": "image/webp"}.get(ext, "image/png")
+          ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml"}.get(ext, "image/png")
   return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode()}"
 
 
