@@ -17,13 +17,17 @@ genimg "PROMPT" [REF_PATHS...] [OPTIONS]
 | `--profile` | | profile name | A `[profiles.NAME]` table in config.toml. Default: the provider's profile, else env detection. |
 | `--name` | | text | Label recorded in history. |
 | `--input` | `-i` | path | Image to edit. |
+| `--example` | `-e` | `BEFORE:AFTER` | 1-shot visual example pair (repeatable). Works across Google, OpenAI, and Codex. |
+| `--mask` | | path | Binary PNG mask (`white` = edit, `black` = keep). Must match `--input` dimensions (≤2K). `gdm:nb3` only. |
+| `--transparent` | | | Native RGBA transparent background PNG (`background=TRANSPARENT`). `gdm:nb3` only. |
+| `--svg` | | | Editable layered SVG output (`task=SVG_LAYERING`) plus companion PNG preview. `gdm:nb3` only. |
 | `REF_PATHS` | | paths after the prompt | Reference images, kept in order, never edited. |
 | `--num` | `-n` | 1 to 10 | Number of variants. Separate parallel requests unless `--mode batch`. |
 | `--diverse` | `-d` | | Deliberate variety across the takes. Needs `--num` of 2 or more. See [Diverse images](../guide/diversity.md). |
 | `--deltas` | | `"a, b, c"` or `@file` | Your own deltas for takes 2 to n. Implies `--diverse`. Parallel mode only. |
 | `--mode` | | `parallel` \| `batch` | `batch` sends one n-image request. Gemini only. |
 | `--aspect-ratio` | `-a` | `1:1 16:9 9:16 4:3 3:4 …` | Depends on the model; see [Models](models.md). |
-| `--resolution` | `-r` | `512 1K 2K 4K` | Depends on the model; see [Models](models.md). |
+| `--resolution` | `-r` | `512 1K 2K 4K 8K` or `WxH` | Depends on the model; `gdm:nb3` accepts custom `WxH` (`262,144–4,250,000` total px, sides ≥ 64 px, aspect 1:8–8:1, e.g. `1440x900`). |
 | `--output` | `-o` | path | Default `~/.genimg/generations/<id>.png`, with `_1` to `_n` for several takes. |
 | `--grid` | `-g` | | With 2 or more takes, also writes an HTML grid. |
 | `--open` | | | Opens the grid, or the image, in the browser. |
@@ -171,6 +175,24 @@ genimg draw [PATHS...] \
 !!! warning "`--host` shares your credentials"
     Anyone who can reach that IP can generate with your credentials and open your generated and
     loaded images.
+
+## genimg upscale { data-toc-label="upscale" }
+
+- Direct promptless upsampling on `gdm:nb3` (`task=UPSCALE`, 0 thinking tokens). Accepts 1 to 14
+  input images; sub-2K images requesting `8K` automatically chain a 2K intermediate pass. See
+  [Nano Banana 3 vision modes](../guide/nano-banana-3-vision.md#5-direct-2k-4k-8k-upsampling-genimg-upscale).
+
+```text
+genimg upscale IMAGE [IMAGE...] [-r 2K|4K|8K] [--transparent] [-o OUTPUT] [--dry-run]
+```
+
+| Flag | Effect |
+| --- | --- |
+| `--resolution`, `-r` | Target tier: `2K` (default), `4K`, or `8K`. |
+| `--transparent` | Preserve RGBA transparency on cutout inputs. |
+| `--model`, `-m` | Default `gdm:nb3`. |
+| `--output`, `-o` | Output file path (numbered `_1`..`_n` for multiple inputs; source-collision protected). |
+| `--dry-run` | Prints planned passes and estimated cost without calling the API. |
 
 ## genimg config { data-toc-label="config" }
 

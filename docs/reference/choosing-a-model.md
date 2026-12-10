@@ -7,8 +7,9 @@ Pick by job, then check what each model costs in money and time.
 | Job | Model |
 | --- | --- |
 | Text, logos, UI | `oai:gi2` |
-| Diagrams, arrows, fixed layouts | `gdm:nbp` or `gdm:nb2` |
-| Photographic or painterly | `gdm:nbp` |
+| Diagrams, arrows, fixed layouts | `gdm:nb3`, `gdm:nbp` or `gdm:nb2` |
+| Binary mask edits, RGBA cutouts / layers, editable SVG, direct 2K–8K upscale, exact `WxH` | `gdm:nb3` — see [Nano Banana 3 vision modes](../guide/nano-banana-3-vision.md) |
+| Photographic or painterly | `gdm:nbp` or `gdm:nb3` |
 | Cheap, fast exploration | `gdm:nb2`, or `gdm:nb2-lite` at about 3 s |
 | Top benchmark score, time no object | `oai:gi2.5` |
 
