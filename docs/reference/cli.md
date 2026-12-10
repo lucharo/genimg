@@ -27,7 +27,7 @@ genimg "PROMPT" [REF_PATHS...] [OPTIONS]
 | `--deltas` | | `"a, b, c"` or `@file` | Your own deltas for takes 2 to n. Implies `--diverse`. Parallel mode only. |
 | `--mode` | | `parallel` \| `batch` | `batch` sends one n-image request. Gemini only. |
 | `--aspect-ratio` | `-a` | `1:1 16:9 9:16 4:3 3:4 …` | Depends on the model; see [Models](models.md). |
-| `--resolution` | `-r` | `512 1K 2K 4K 8K` or `WxH` | Depends on the model; `gdm:nb3` accepts custom `WxH` (512–2048 px, e.g. `1440x900`). |
+| `--resolution` | `-r` | `512 1K 2K 4K 8K` or `WxH` | Depends on the model; `gdm:nb3` accepts custom `WxH` (`262,144–4,250,000` total px, sides ≥ 64 px, aspect 1:8–8:1, e.g. `1440x900`). |
 | `--output` | `-o` | path | Default `~/.genimg/generations/<id>.png`, with `_1` to `_n` for several takes. |
 | `--grid` | `-g` | | With 2 or more takes, also writes an HTML grid. |
 | `--open` | | | Opens the grid, or the image, in the browser. |
@@ -179,7 +179,7 @@ genimg upscale IMAGE [IMAGE...] [-r 2K|4K|8K] [--transparent] [-o OUTPUT] [--dry
 
 | Flag | Effect |
 | --- | --- |
-| `--resolution`, `-r` | Target tier: `2K`, `4K` (default), or `8K`. |
+| `--resolution`, `-r` | Target tier: `2K` (default), `4K`, or `8K`. |
 | `--transparent` | Preserve RGBA transparency on cutout inputs. |
 | `--model`, `-m` | Default `gdm:nb3`. |
 | `--output`, `-o` | Output file path (numbered `_1`..`_n` for multiple inputs; source-collision protected). |

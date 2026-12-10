@@ -11,9 +11,11 @@ dedicated modes:
 | Native RGBA alpha cutout & multi-layer splits | `--transparent` | ✅ | ❌ | ❌ |
 | Flat PNG → editable layered SVG (live `<text>`) | `--svg` | ✅ | ❌ | ❌ |
 | Direct 2K / 4K / 8K upsampling (0 thinking tokens) | `genimg upscale` | ✅ | ❌ | ❌ |
-| Exact custom pixel dimensions (512–2048 px) | `-r WxH` (e.g. `1440x900`) | ✅ | ❌ | fixed sizes |
+| Exact custom pixel dimensions (`262k–4.25M` px, sides ≥ 64 px, 1:8–8:1) | `-r WxH` (e.g. `1440x900`) | ✅ | ❌ | fixed sizes |
 
-Every mode also works visually in [Draw Studio](../visual-tools/draw-studio.md#nano-banana-3-vision-tools).
+1-shot pairs, binary masks, RGBA cutouts, multi-layer splits, SVG export, and 2K/4K upscaling all
+work visually in [Draw Studio](../visual-tools/draw-studio.md#nano-banana-3-vision-tools) (custom
+`WxH` dimensions and 8K upscaling are CLI-only).
 
 ## 1. Teach a transformation in 1 shot: `--example BEFORE:AFTER`
 
@@ -150,15 +152,16 @@ the `#cc322d` accent to `#0f766e` took a plain text edit + `rsvg-convert` at **$
 uses **0 thinking tokens** and sharpens fine detail without hallucinating new content.
 
 ```bash
-genimg upscale fox-dusk.webp -r 4K -o fox-dusk-4k.png
+genimg upscale fox-dusk.webp -r 4K -o fox-dusk-upscaled.png
 ```
 
 <div class="grid" markdown>
-![1K source cropped and nearest-neighbour magnified](../assets/nb3-vision/upscale-1k-crop.webp){ width="320" }
-![Direct 4K upscale crop from gdm:nb3 (0 thinking tokens, 14.4 s)](../assets/nb3-vision/upscale-4k-crop.webp){ width="320" }
+![512×512 source cropped and nearest-neighbour magnified](../assets/nb3-vision/upscale-1k-crop.webp){ width="320" }
+![Direct 4×-per-side upscale crop from gdm:nb3 (2048×2048, 0 thinking tokens, 11.8 s)](../assets/nb3-vision/upscale-4k-crop.webp){ width="320" }
 </div>
 
-*Live run: `1024×1024` → `4096×4096` in 14.4 s, 0 thinking tokens, ~$0.067.*
+*Live run: `512×512` → `2048×2048` (4× per side, 16× pixels) in 11.8 s, 0 thinking tokens, $0.0504
+(a `1024×1024` input scales 4× per side to `4096×4096`).*
 
 - **Batch up to 14 images** in one call: `genimg upscale a.png b.png c.png -r 4K`.
 - **Automatic two-step 8K**: Google's 8K upscaler requires inputs ≥ 2K (~2.1 MP) or longest side
