@@ -205,6 +205,9 @@ genimg skills path [SKILL]
   of generating. `genimg -- WORD` generates it.
 - An empty prompt exits `2`.
 - A `2` alone does not prove a request reached the provider.
+- An OpenAI or Azure image request that sends nothing back for 300 seconds is tried once more, then
+  fails with exit `2` and a message naming the limit. Codex runs have their own five-minute limit
+  and no retry.
 - `--json` forms print only JSON. Other output is for people and may shorten your home directory to
   `~`.
 
