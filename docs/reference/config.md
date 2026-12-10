@@ -35,7 +35,7 @@ Keys and service-account paths stay in your environment, never in this file.
 | `openai` | `direct` | OpenAI API | `OPENAI_API_KEY` | |
 | `openai` | `azure` | Azure OpenAI | `AZURE_OPENAI_API_KEY` or `OPENAI_API_KEY` | `endpoint`, `api_version` |
 | `google` | `direct` | Gemini API | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | |
-| `google` | `vertex` | Vertex AI | `GOOGLE_APPLICATION_CREDENTIALS` or `CLAUDE_GCP_CRED` | `project`, `region` |
+| `google` | `vertex` | Vertex AI | `GOOGLE_APPLICATION_CREDENTIALS` | `project`, `region` |
 | `google` | `vertex_adc` | Vertex AI | `gcloud auth application-default login` | `project`, `region` |
 | `codex` | `subscription` | ChatGPT plan | `codex login` | |
 
