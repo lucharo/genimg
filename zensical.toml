@@ -43,6 +43,7 @@ nav = [
     { "Overview" = "maintainers/index.md" },
     { "Adding or updating a model" = "maintainers/models.md" },
     { "Design decisions" = "maintainers/decisions.md" },
+    { "Study: TypeScript in pi-genimg" = "maintainers/pi-genimg-typescript.md" },
   ] },
 ]
 
