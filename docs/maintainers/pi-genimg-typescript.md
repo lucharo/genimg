@@ -9,7 +9,7 @@ extension's `main` on 10 December 2026.
 
 **Recommendation: do it in two stages.** First make the default route native: the ChatGPT subscription
 through the Codex CLI (`codex:image`), which pi-genimg already picks when nothing else is set, plus a
-`--json` report from the CLI for every other model. About 13 hours, and `generate_image` then works with
+`--json` report from the CLI for every other model. About 16 hours, and `generate_image` then works with
 no Python for anyone signed in to Codex. Port the API-key providers (about 44 hours more) only if people
 ask for them without installing genimg. #73 stays closed; it does not change pi-genimg.
 
@@ -32,12 +32,12 @@ The Python lines each part mirrors:
 | Cost: rates and usage pricing (`cost.py`, rate tables in `providers/openai.py`) | ~180 | Needed for the cost line the tool returns |
 | Auth and saved profiles (`auth/`, `config.py`) | 851 | API keys, Azure, Vertex application default credentials, the Codex login; reading `~/.config/genimg/config.toml` (or `GENIMG_CONFIG_HOME`) so `genimg setup` still counts |
 | Generation records: sidecars, history, diverse variants (`metadata.py`, `history.py`, `diversify.py`) | 373 | Written under `~/.genimg` (or `GENIMG_HOME`) so `genimg history` and `genimg cost` still see images made in Pi |
-| **Total** | **~2,580** | Against 7,062 lines of genimg |
+| Content credentials (`provenance.py`) | 88 | Every sidecar records the C2PA generator, and the Codex route's API-equivalent cost is inferred from it; `@contentauth/c2pa-node` 0.12 binds the same Rust library but is pre-1.0 and ships a native binary |
+| **Total** | **~2,670** | Against 7,062 lines of genimg |
 
 ## What stays in Python
 
-The CLI and `genimg setup`, `genimg models` probing, the history viewer (Textual), content-credential
-reading (`c2pa-python`), the grid, Draw Studio, the bundled skills and the PyPI release. None of these runs
+The CLI and `genimg setup`, `genimg models` probing, the history viewer (Textual), the grid, Draw Studio, the bundled skills and the PyPI release. None of these runs
 when an agent calls `generate_image`.
 
 **Grid and Draw Studio in fluide.** fluide shows none of them today: `generate_image` returns file paths,
@@ -65,12 +65,13 @@ on both sides.
 
 ## Estimates
 
-**Stage 1, the default route native (about 13 hours):**
+**Stage 1, the default route native (about 16 hours):**
 
 | Work | Where | Hours |
 | --- | --- | ---: |
 | `--json` report on the generation command: paths, model and cost from the sidecar, plus the errors of variants that failed (the sidecar does not record them) | genimg | 2 |
 | Codex provider in TypeScript, writing genimg-compatible sidecars | pi-genimg | 6 |
+| Content-credential reading, for the sidecar and the API-equivalent cost | pi-genimg | 3 |
 | pi-genimg: native for `codex:image`, the CLI with `--json` for everything else | pi-genimg | 3 |
 | Tests and one real Codex generation | both | 2 |
 
@@ -96,7 +97,7 @@ small change a week at today's pace, mostly absorbed by the data file.
 
 | | Native TypeScript in pi-genimg (#130) | Pydantic AI (#73) |
 | --- | --- | --- |
-| Effort | ~13 hours, then ~44 more | Small, but closed |
+| Effort | ~16 hours, then ~44 more | Small, but closed |
 | What it changes for Pi users | No Python needed (Codex first, then every provider) | Nothing |
 | genimg code | Unchanged, plus a catalogue data file in stage 2 | Drops request and response code in `providers/openai.py` and `providers/google.py`; keeps everything else |
 | Features lost | None expected | Gemini thinking level, Gemini batch mode, text beside images |
