@@ -30,7 +30,8 @@ genimg "PROMPT" [REF_PATHS...] [OPTIONS]
 | `--dry-run` | | | Prints model, size, cost and output path. No API call. Exits `1` when auth is not ready. |
 | `--quality` | `-q` | `low medium high auto`; GPT Image 2.5 adds `xhigh max` | OpenAI only. Default `medium`. |
 | `--auth` | | `azure` \| `direct` | OpenAI only. Forces an auth mode for this run. |
-| `--thinking` | | `minimal` \| `high` | Gemini 3.1 Flash Image and Flash Lite Image only. |
+| `--thinking` | | `minimal` \| `medium` \| `high` | Nano Banana 3, 2.1, 2 and 2 Lite only; `medium` on 3 and 2.1 only. |
+| `--thoughts` | | | Gemini only. Saves the model's thought summaries beside its answer text. See [Model-specific options](model-options.md#gemini). |
 | `--region` | | `global`, `us-central1`, … | Google only. Overrides the registry region. |
 | `--project` | | GCP project id | Google Vertex only. |
 
@@ -214,6 +215,6 @@ genimg skills path [SKILL]
 | --- | --- |
 | `~/.config/genimg/config.toml` | Defaults and `[profiles.*]`. Move with `GENIMG_CONFIG_HOME`. |
 | `~/.genimg/generations/` | Images. Move `~/.genimg` with `GENIMG_HOME`. |
-| `~/.genimg/metadata/<id>.json` | One file per generation: prompt, model, params, deltas, cost, provenance. |
+| `~/.genimg/metadata/<id>.json` | One file per generation: prompt, model, params, deltas, cost, provenance, and Gemini's text and thoughts per image. |
 | `~/.genimg/grids/` | HTML grids |
 | `~/.cache/genimg/models.json` | The `genimg models` cache |
