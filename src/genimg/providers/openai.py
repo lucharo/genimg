@@ -251,23 +251,37 @@ class OpenAIImageGen(IImageGen):
     """One single-image API call with friendly error mapping. Deliberately no n>1
     variant: a batched gpt-image request returns near-duplicate independent samples
     (verified live) — the CLI rejects --mode batch on OpenAI as wasted spend."""
+    if req.mask is not None or req.transparent or req.task is not None:
+      raise RuntimeError(f"OpenAI ({req.model}) does not support --mask, --transparent, --svg, or upscale.")
     size = self._size_for(req)
     quality = req.quality or "medium"  # high is 30-90s/image; medium is the fast-ish default
     if quality not in quality_options(req.model):
       raise RuntimeError(f"OpenAI: quality {quality!r} is not supported by {req.model}.")
     client = self._client()
-    inputs: list[Path] = ([req.input] if req.input else []) + list(req.refs)
+    example_inputs: list[Path] = [p for pair in req.examples for p in pair]
+    inputs: list[Path] = example_inputs + ([req.input] if req.input else []) + list(req.refs)
+    prompt = req.prompt
+    if req.examples:
+      # Map 1-based image indices explicitly so GPT Image knows each (before -> after) pair
+      # and which image is the target to transform (separate-images ViCL framing).
+      legend = [
+        f"Images {2 * k + 1} and {2 * k + 2} are Example {k + 1} (input → output)."
+        for k in range(len(req.examples))
+      ]
+      if req.input:
+        legend.append(f"Image {len(example_inputs) + 1} is the query input to transform in the same way.")
+      prompt = " ".join(legend) + "\n\n" + req.prompt
 
     try:
       if inputs:
         with ExitStack() as stack:
           handles = [stack.enter_context(open(p, "rb")) for p in inputs]
           return client.images.edit(
-            model=req.model, image=handles, prompt=req.prompt,
+            model=req.model, image=handles, prompt=prompt,
             size=size, quality=quality, n=1,
           )
       return client.images.generate(
-        model=req.model, prompt=req.prompt,
+        model=req.model, prompt=prompt,
         size=size, quality=quality, n=1,
       )
     except NotFoundError as e:
@@ -292,8 +306,8 @@ class OpenAIImageGen(IImageGen):
       raise RuntimeError(f"Could not reach the OpenAI endpoint: {str(e)[:200]}") from e
 
   def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
+    out = self.safe_output_path(req, i)
     resp = self._request(req)
-    out = self.numbered_path(req.output, i, req.n)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(base64.b64decode(resp.data[0].b64_json))
     return out, usage_from(resp)

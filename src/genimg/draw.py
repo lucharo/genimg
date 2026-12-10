@@ -18,6 +18,7 @@ import errno
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socketserver
 import subprocess
@@ -36,6 +37,7 @@ from .providers.base import ALL_ASPECTS, _res_order
 
 # Extensions we treat as loadable source images.
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+_LAYER_NUM_RE = re.compile(r"_layer(\d+)\.[^.]+$")
 
 
 def _aspect_sort(aspects) -> list[str]:
@@ -357,6 +359,20 @@ class Studio:
         "resultUrl": f"/gen/{job.out.name}?t={int(time.time())}",
         "fileName": job.out.name,
       }
+    if rc == 0:
+      layer_files = sorted(
+        (p for p in self.gen_dir.glob(f"{job.out.stem}_layer*.*") if p.is_file()),
+        key=lambda p: int(m.group(1)) if (m := _LAYER_NUM_RE.search(p.name)) else 999,
+      )
+      if layer_files:
+        ts = int(time.time())
+        return {
+          "status": "done",
+          "elapsed": round(time.time() - job.started, 1),
+          "resultUrl": f"/gen/{layer_files[0].name}?t={ts}",
+          "fileName": layer_files[0].name,
+          "layers": [{"url": f"/gen/{p.name}?t={ts}", "fileName": p.name} for p in layer_files],
+        }
     return {"status": "error", "error": _tail(job.log)}
 
 
@@ -937,8 +953,18 @@ const BOOT = /*__BOOT__*/;
   // history. Disk already holds completed session outputs, so drop done jobs to dedup.
   function trayItems(){
     const jobs=S.jobs.slice().sort((a,b)=>b.createdAt-a.createdAt);
-    if(S.trayScope==="session")
-      return jobs.map(j=>({status:j.status,id:j.id,url:j.resultUrl,fileName:j.fileName,model:j.model,elapsed:j.elapsed,error:j.error,session:true}));
+    if(S.trayScope==="session"){
+      const out=[];
+      for(const j of jobs){
+        if(j.status==="done"&&j.layers&&j.layers.length>1){
+          for(const lf of j.layers)
+            out.push({status:j.status,id:j.id,url:lf.url,fileName:lf.fileName,model:j.model,elapsed:j.elapsed,error:j.error,session:true});
+        } else {
+          out.push({status:j.status,id:j.id,url:j.resultUrl,fileName:j.fileName,model:j.model,elapsed:j.elapsed,error:j.error,session:true});
+        }
+      }
+      return out;
+    }
     const live=jobs.filter(j=>j.status!=="done").map(j=>({status:j.status,id:j.id,model:j.model,elapsed:j.elapsed,error:j.error,session:true}));
     const hist=(S.historyItems||[]).map(h=>({status:"done",url:h.url,fileName:h.name,model:h.model,time:h.time,session:false}));
     return live.concat(hist);
@@ -1260,7 +1286,7 @@ const BOOT = /*__BOOT__*/;
       try{
         const s=await apiJson("/status/"+j.id); j.pollFailures=0;
         if(s.status==="running"){ if(j.status!=="running")dirty=true; j.status="running"; j.elapsed=s.elapsed; }
-        else if(s.status==="done"){ j.status="done"; j.elapsed=s.elapsed; j.resultUrl=s.resultUrl; j.fileName=s.fileName; dirty=true; toast("Saved → ~/.genimg/generations/"+s.fileName); }
+        else if(s.status==="done"){ j.status="done"; j.elapsed=s.elapsed; j.resultUrl=s.resultUrl; j.fileName=s.fileName; j.layers=s.layers||null; dirty=true; toast("Saved → ~/.genimg/generations/"+s.fileName); }
         else if(s.status==="error"){ j.status="error"; j.error=s.error; dirty=true; }
         else if(s.status==="unknown"){ j.status="error"; j.error="job lost"; dirty=true; }
       }catch(e){

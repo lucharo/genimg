@@ -1,12 +1,13 @@
 """Provider-neutral types + IImageGen base class with shared parallel template."""
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 Resolution = Literal["512", "1K", "2K", "4K", "8K"]
 AspectRatio = Literal[
@@ -15,8 +16,12 @@ AspectRatio = Literal[
 ]
 Quality = Literal["low", "medium", "high", "xhigh", "max", "auto"]
 ThinkingLevel = Literal["minimal", "medium", "high"]
+Task = Literal["upscale", "svg_layering"]
 # None = fan out in parallel; "batch" requests one provider-side multi-image call.
 Mode = Literal["parallel", "batch"]
+
+_RESOLUTION_TIERS = frozenset(get_args(Resolution))
+_CUSTOM_SIZE_RE = re.compile(r"^(\d+)[xX](\d+)$")
 
 
 class GenerateRequest(BaseModel):
@@ -25,7 +30,15 @@ class GenerateRequest(BaseModel):
   model: str
   refs: list[Path] = Field(default_factory=list)
   input: Path | None = None
-  resolution: Resolution | None = None
+  # One-shot / few-shot visual in-context learning example pairs: (before, after).
+  examples: list[tuple[Path, Path]] = Field(default_factory=list)
+  # Binary PNG mask matching `input` dimensions (white = edit, black = keep).
+  mask: Path | None = None
+  # Request a transparent 4-channel RGBA PNG background (background=TRANSPARENT).
+  transparent: bool = False
+  # Specialized image task: direct upsampling ("upscale") or editable SVG ("svg_layering").
+  task: Task | None = None
+  resolution: str | None = None
   aspect_ratio: AspectRatio | None = None
   n: int = 1
   quality: Quality | None = None
@@ -45,6 +58,18 @@ class GenerateRequest(BaseModel):
   # --thoughts (Gemini only): ask the model for summaries of its reasoning, returned as
   # text parts marked as thoughts and kept apart from its answer text.
   include_thoughts: bool = False
+
+  @field_validator("resolution")
+  @classmethod
+  def _validate_resolution(cls, value: str | None) -> str | None:
+    if value is None or value in _RESOLUTION_TIERS:
+      return value
+    m = _CUSTOM_SIZE_RE.fullmatch(value.strip())
+    if m and int(m.group(1)) > 0 and int(m.group(2)) > 0:
+      return f"{int(m.group(1))}x{int(m.group(2))}"
+    raise ValueError(
+      f"resolution must be one of {sorted(_RESOLUTION_TIERS)} or WIDTHxHEIGHT, got {value!r}"
+    )
 
 
 class ModelText(BaseModel):
@@ -84,6 +109,48 @@ class GenerateResult(BaseModel):
   text: list[ModelText | None] = Field(default_factory=list)
 
 
+def input_paths_set(req: GenerateRequest) -> set[Path]:
+  """Every resolved input/reference/example/mask path that an output must never overwrite."""
+  paths: list[Path] = []
+  if req.input:
+    paths.append(req.input)
+  if req.mask:
+    paths.append(req.mask)
+  paths.extend(req.refs)
+  for before, after in req.examples:
+    paths.extend((before, after))
+  return {p.expanduser().resolve(strict=False) for p in paths}
+
+
+def _path_collides(candidate: Path, reserved: set[Path]) -> bool:
+  resolved = candidate.expanduser().resolve(strict=False)
+  if resolved in reserved:
+    return True
+  if candidate.exists():
+    for existing in reserved:
+      if existing.exists():
+        try:
+          if candidate.samefile(existing):
+            return True
+        except OSError:
+          pass
+  return False
+
+
+def avoid_input_collision(candidate: Path, reserved: set[Path]) -> Path:
+  """Return `candidate` if it does not collide with any path in `reserved`, else add `_outK`."""
+  if not _path_collides(candidate, reserved):
+    reserved.add(candidate.expanduser().resolve(strict=False))
+    return candidate
+  stem, suffix = candidate.stem, candidate.suffix
+  for k in range(1, 1000):
+    alt = candidate.with_name(f"{stem}_out{k}{suffix}")
+    if not _path_collides(alt, reserved):
+      reserved.add(alt.expanduser().resolve(strict=False))
+      return alt
+  raise RuntimeError(f"could not pick a non-colliding output path for {candidate}")
+
+
 class ProbeResult(BaseModel):
   model: str
   status: Literal["listed", "ready", "missing", "working", "404", "403", "auth", "error"]
@@ -100,10 +167,16 @@ class IImageGen(ABC):
   @abstractmethod
   def _generate_single_image(
     self, req: GenerateRequest, i: int,
-  ) -> Path | tuple[Path, Usage | None] | tuple[Path, Usage | None, ModelText | None]:
-    """Generate exactly one image. Index `i` is used to derive numbered output paths.
-    Providers whose API reports token usage return it with the path, and providers whose
-    API returns text beside the image return that third."""
+  ) -> (
+    Path
+    | list[Path]
+    | tuple[Path | list[Path], Usage | list[Usage | None] | None]
+    | tuple[Path | list[Path], Usage | list[Usage | None] | None, ModelText | None]
+  ):
+    """Generate one variant (usually 1 file, or multiple files for layer splits / SVG+preview /
+    multi-input upscale). Index `i` is used to derive numbered output paths. Providers whose
+    API reports token usage return it (or one Usage per internal call) with the path(s), and
+    providers whose API returns text beside the image return that third."""
 
   def _generate_batch(
     self, req: GenerateRequest,
@@ -113,28 +186,37 @@ class IImageGen(ABC):
     raise RuntimeError(f"provider does not support --mode batch for {req.model!r}")
 
   @staticmethod
-  def _unpack(made) -> tuple:
-    """Split a provider's return into (paths-or-path, usage, text); usage and text are None
-    when not reported."""
+  def _unpack(made) -> tuple[list[Path], list[Usage | None], ModelText | list[ModelText | None] | None]:
+    """Normalize a provider's return into (list[Path], list[Usage | None], text-or-texts-or-None)."""
     if not isinstance(made, tuple):
-      return made, None, None
-    return made if len(made) == 3 else (*made, None)
+      raw_paths, raw_usage, raw_text = made, None, None
+    elif len(made) == 2:
+      raw_paths, raw_usage, raw_text = made[0], made[1], None
+    else:
+      raw_paths, raw_usage, raw_text = made[0], made[1], made[2]
+    paths = [raw_paths] if isinstance(raw_paths, Path) else list(raw_paths)
+    usages = list(raw_usage) if isinstance(raw_usage, list) else [raw_usage]
+    return paths, usages, raw_text
 
   @abstractmethod
   def probe(self, model: str, region: str | None = None) -> ProbeResult: ...
 
   def generate(self, req: GenerateRequest) -> GenerateResult:
     if req.mode == "batch" and req.n > 1:
-      paths, usage, texts = self._unpack(self._generate_batch(req))
-      return GenerateResult(paths=paths, model_used=req.model, usage=[usage], text=texts or [])
+      paths, usages, texts = self._unpack(self._generate_batch(req))
+      text_list = texts if (isinstance(texts, list) and any(t is not None for t in texts)) else []
+      return GenerateResult(paths=paths, model_used=req.model, usage=usages, text=text_list)
     if req.n == 1:
-      path, usage, text = self._unpack(self._generate_single_image(self.req_for_index(req, 0), 0))
-      return GenerateResult(paths=[path], model_used=req.model, usage=[usage],
-                            text=[text] if text is not None else [])
+      paths, usages, text = self._unpack(self._generate_single_image(self.req_for_index(req, 0), 0))
+      if isinstance(text, list):
+        text_list = text if any(t is not None for t in text) else []
+      else:
+        text_list = [text] if text is not None else []
+      return GenerateResult(paths=paths, model_used=req.model, usage=usages, text=text_list)
     # Run variants independently: a batch tool should keep the images that succeeded
     # rather than discard everything (and orphan already-written files) on one failure.
-    results: dict[int, Path] = {}
-    usages: dict[int, Usage | None] = {}
+    results: dict[int, list[Path]] = {}
+    usages_by_idx: dict[int, list[Usage | None]] = {}
     texts: dict[int, ModelText | None] = {}
     errors: dict[int, Exception] = {}
     with ThreadPoolExecutor(max_workers=min(req.n, self.max_parallel)) as ex:
@@ -143,18 +225,27 @@ class IImageGen(ABC):
       for future in as_completed(futures):
         i = futures[future]
         try:
-          results[i], usages[i], texts[i] = self._unpack(future.result())
+          results[i], usages_by_idx[i], texts[i] = self._unpack(future.result())
         except Exception as e:  # noqa: BLE001 — re-raised (all-fail) or reported (partial) below
           errors[i] = e
     if not results:
       raise errors[min(errors)]  # all variants failed — surface the first (keeps provider-friendly mapping)
-    ordered_paths = [results[i] for i in sorted(results)]
-    ordered_text = [texts[i] for i in sorted(results)]
+    ordered_paths: list[Path] = []
+    ordered_indices: list[int] = []
+    ordered_text: list[ModelText | None] = []
+    for i in sorted(results):
+      for j, p in enumerate(results[i]):
+        ordered_paths.append(p)
+        ordered_indices.append(i)
+        ordered_text.append(texts[i] if j == 0 else None)
     error_msgs = [f"#{i + 1}: {type(errors[i]).__name__}: {errors[i]}" for i in sorted(errors)]
     # A failed call may still have been billed, and its usage is lost with the error: a None
     # for it leaves the generation's usage-priced cost unknown, so the estimate is recorded.
+    flat_usages: list[Usage | None] = []
+    for i in range(req.n):
+      flat_usages.extend(usages_by_idx[i] if i in usages_by_idx else [None])
     return GenerateResult(paths=ordered_paths, model_used=req.model, errors=error_msgs,
-                          indices=sorted(results), usage=[usages.get(i) for i in range(req.n)],
+                          indices=ordered_indices, usage=flat_usages,
                           text=ordered_text if any(t is not None for t in ordered_text) else [])
 
   @staticmethod
@@ -170,3 +261,14 @@ class IImageGen(ABC):
     if n == 1:
       return out
     return out.with_name(f"{out.stem}_{i + 1}{out.suffix}")
+
+  @classmethod
+  def safe_numbered_paths(cls, req: GenerateRequest) -> list[Path]:
+    """Deterministically resolve all `req.n` output paths so none overwrite any input/example/mask."""
+    reserved = input_paths_set(req)
+    return [avoid_input_collision(cls.numbered_path(req.output, k, req.n), reserved) for k in range(req.n)]
+
+  @classmethod
+  def safe_output_path(cls, req: GenerateRequest, i: int) -> Path:
+    """Thread-safe destination for variant `i` (pre-checks all slots against all input/example paths)."""
+    return cls.safe_numbered_paths(req)[i]

@@ -52,6 +52,14 @@ def normalize_paths(meta: dict[str, Any]) -> dict[str, Any]:
 
   if out.get("input") is not None:
     out["input"] = _absolute_path(out["input"], workdir)
+  if out.get("mask") is not None:
+    out["mask"] = _absolute_path(out["mask"], workdir)
+  if out.get("examples"):
+    out["examples"] = [
+      {"before": _absolute_path(pair["before"], workdir),
+       "after": _absolute_path(pair["after"], workdir)}
+      for pair in out["examples"]
+    ]
   out["refs"] = [_absolute_path(path, workdir) for path in out.get("refs", [])]
 
   outputs = []
@@ -174,6 +182,8 @@ def save(meta: dict[str, Any], gen_id: str) -> Path:
 
 def build(*, gen_id: str, prompt: str, alias: str, spec, paths: list[Path],
           n: int, cost_usd: float | None, input: Path | None = None, refs: list[Path] | None = None,
+          examples: list[tuple[Path, Path]] | None = None,
+          mask: Path | None = None, transparent: bool = False, task: str | None = None,
           cost_usd_billed: float | None = None, usage: list | None = None,
           resolution: str | None = None, aspect_ratio: str | None = None,
           quality: str | None = None, thinking_level: str | None = None,
@@ -197,7 +207,7 @@ def build(*, gen_id: str, prompt: str, alias: str, spec, paths: list[Path],
     entry["api_equivalent_cost"] = cost.api_equivalent(
       provider=spec.provider, model_id=spec.model_id, output=entry, quality=quality,
       resolution=resolution, aspect_ratio=aspect_ratio)
-    if prompt_deltas is not None:
+    if prompt_deltas is not None and i < len(prompt_deltas):
       entry["prompt_delta"] = prompt_deltas[i]
       entry["prompt_effective"] = diversify.apply(prompt, prompt_deltas[i])
     # What the model said beside this image (Gemini): its answer, and its thought summaries
@@ -232,6 +242,11 @@ def build(*, gen_id: str, prompt: str, alias: str, spec, paths: list[Path],
     "include_thoughts": include_thoughts,
     "input": _absolute_path(input, workdir) if input else None,
     "refs": [_absolute_path(r, workdir) for r in (refs or [])],
+    **({"examples": [{"before": _absolute_path(b, workdir), "after": _absolute_path(a, workdir)}
+                     for b, a in examples]} if examples else {}),
+    **({"mask": _absolute_path(mask, workdir)} if mask else {}),
+    **({"transparent": True} if transparent else {}),
+    **({"task": task} if task else {}),
     "mode": mode or "auto",
     "diverse": diverse or prompt_deltas is not None,
     "outputs": [_output_entry(i, p) for i, p in enumerate(paths)],

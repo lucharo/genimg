@@ -16,9 +16,14 @@ flag the model can't use, even on `--dry-run`.
 | `--thinking` | ✅ `gdm:nb3`, `gdm:nb2.1`, `gdm:nb2`, `gdm:nb2-lite`; `medium` on `nb3` and `nb2.1` only | ❌ | ❌ |
 | `--thoughts` | ✅ | ❌ | ❌ |
 | `--quality` | ❌ | ✅ `xhigh`, `max` on 2.5 only | ❌ |
-| `--resolution` | ✅ [by model](models.md#gemini) | ✅ [size table](models.md#openai), `1K` only on GPT Image 1.x | ❌ |
+| `--resolution` | ✅ [by model](models.md#gemini); custom `WIDTHxHEIGHT` on `gdm:nb3` | ✅ [size table](models.md#openai), `1K` only on GPT Image 1.x | ❌ |
 | `--aspect-ratio` | ✅ 10 ratios, 14 on `gdm:nb3`, `gdm:nb2.1`, `gdm:nb2`, `gdm:nb2-lite` | ✅ 5 ratios, `1:1` only on GPT Image 1.x | ✅ as a prompt request |
 | `--input`, reference images | ✅ | ✅ up to 16 files | ✅ |
+| `--example BEFORE:AFTER` | ✅ interleaved labelled separate parts | ✅ ordered multi-image edit | ✅ |
+| `--mask MASK.png` | ✅ `gdm:nb3` only (`BASE_IMAGE` + binary PNG `MASK`, ≤2K) | ❌ | ❌ |
+| `--transparent` | ✅ `gdm:nb3` only (4-channel RGBA PNG) | ❌ | ❌ |
+| `--svg` | ✅ `gdm:nb3` only (editable layered `.svg` + `_preview.png`, ≤2K) | ❌ | ❌ |
+| `genimg upscale` | ✅ `gdm:nb3` only (`2K`/`4K`/`8K`, 0 thinking tokens, auto 2K→8K) | ❌ | ❌ |
 | `--region` | ✅ | ❌ | ❌ |
 | `--project` | ✅ | ❌ | ❌ |
 | `--auth` | ❌ | ✅ `azure` or `direct` | ❌ |
