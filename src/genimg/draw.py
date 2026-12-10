@@ -45,6 +45,19 @@ def _aspect_sort(aspects) -> list[str]:
   return sorted(aspects, key=ratio, reverse=True)
 
 
+def _short_alias(alias: str) -> str:
+  """The shortest name `--model` takes for this model, without its provider prefix:
+  `oai:gpt-image-2.5-sunburst` → `gi2.5`, `gdm:nb2` → `nb2`."""
+  shortest = min([alias, *registry.aliases_for(alias)], key=lambda a: (len(a), a))
+  return shortest.split(":", 1)[-1]
+
+
+def _model_name(model_id: str) -> str:
+  """A readable name from a model id: `gpt-image-2.5-sunburst` → `GPT Image 2.5 Sunburst`."""
+  words = model_id.replace("-preview", "").split("-")
+  return " ".join("GPT" if w == "gpt" else w[:1].upper() + w[1:] for w in words)
+
+
 def _studio_models() -> list[dict]:
   """Every image-editable model in the registry, as dropdown entries.
   Built from the registry and each provider's declared capabilities so the studio never
@@ -54,8 +67,9 @@ def _studio_models() -> list[dict]:
   for alias, spec in registry.all_canonical().items():
     provider = providers.get(spec.provider)
     caps = provider.capabilities(spec.model_id)
+    # The provider picks the model behind a runtime-selected alias, so it has no model name.
     label = (f"{alias} · {provider.label}" if provider.runtime_selects_model
-             else f"{alias} · {spec.model_id.replace('-preview', '')}")
+             else f"{_short_alias(alias)} · {_model_name(spec.model_id)}")
     out.append({
       "alias": alias,
       "label": label,
@@ -610,6 +624,37 @@ PAGE = r"""<!doctype html>
   .job img.g{aspect-ratio:1/1;object-fit:contain}
   .srcthumb{width:100%;border-radius:6px;display:block;cursor:pointer;background:#fff;border:1px solid var(--border)}
   .srcthumb:hover{border-color:var(--accent)}
+  .tbtn:disabled{opacity:.35;cursor:default}
+  .modelslot.controlfield{grid-template-rows:12px 36px auto}
+  .modelnote{font-size:11px;line-height:1.4;color:var(--control-sub)}
+  .srcpanel{width:158px;display:flex;flex-direction:column;gap:8px;min-height:0}
+  .srclist{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:2px}
+  .srcrail{width:44px;display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 0;color:var(--sub);cursor:pointer;border:1px solid var(--border)}
+  .srcrail span{writing-mode:vertical-rl;font-size:12px;font-weight:600;color:var(--text)}
+  /* Phones and narrow windows: one column (sources, canvas card, Generated) that the page
+     scrolls, instead of side-by-side columns wider than the screen. */
+  @media (max-width:700px){
+    body,#app{height:auto;min-height:100vh}
+    body{overflow-x:hidden;overflow-y:auto}
+    #main{flex-direction:column;padding:12px}
+    #srccol{flex-direction:column}
+    .srcpanel{width:100%}
+    .srclist{flex-direction:row;overflow-x:auto;overflow-y:hidden;padding:0 0 4px}
+    .srclist>div{flex:0 0 96px;min-width:0}
+    .srcrail{width:100%;flex-direction:row;justify-content:center;padding:9px 12px}
+    .srcrail span{writing-mode:horizontal-tb}
+    #studiogrid{display:flex!important;flex-direction:column}
+    #studiogrid>.card{overflow:visible}
+    #generateBtn{position:static}
+    #splith{display:none!important}
+    #cvwrap{flex:none!important;height:min(60vh,520px);min-height:280px!important}
+    .trayframe:not(.expanded) .trayrail{width:100%;flex:none;height:40px;flex-direction:row;justify-content:center;padding:0 12px}
+    .trayframe:not(.expanded) .trayraillabel{writing-mode:horizontal-tb}
+    .controlfield{grid-template-rows:12px auto}
+    .qualityfield,.sizefield,.thinkingfield{width:100%}
+    .segctl{width:100%;height:auto;grid-template-columns:repeat(auto-fit,minmax(56px,1fr))}
+    .segopt{width:auto}
+  }
 </style></head>
 <body><div id="app"></div>
 <script>
@@ -620,18 +665,20 @@ const BOOT = /*__BOOT__*/;
   const BRUSH_PX = [2,4,6,10,14], BRUSH_DOT=[6,9,12,15,18], PAD=12;
   const SWATCHES = ["#FF3B30","#2979FF","#FF9100","#111111"];
   const S = {
-    prompt: BOOT.defaultPrompt, promptExpanded:false,
+    prompt: BOOT.defaultPrompt, promptExpanded:true,
     model: BOOT.defaultModel, quality:"medium", resolution:"1K", aspect:"auto", thinking:"minimal",
     tool:"pen", color:"#FF3B30", customColor:"#8E24AA", brushLevel:2,
     strokes:[], items:[], selectedId:null,
-    view:{x:0,y:0,s:1},
-    jobs:[], splitPct:50, trayCollapsed:false, srcCollapsed:false,
+    history:[],  // undoable stroke actions: {type:"stroke",stroke} or {type:"delete",removed:[{stroke,index}]}
+    view:{x:0,y:0,s:1}, viewTouched:false,  // untouched: the view refits its content on resize
+    jobs:[], splitPct:50, trayCollapsed:false, trayAuto:true, srcCollapsed:false,
     trayScope:"session", trayView:"list", historyItems:[], historyError:"",
-    lightbox:null, shortcutsOpen:false, dragActive:false, controlsCollapsed:false,
+    // On a phone the generation controls start folded, so the canvas starts on the first screen.
+    lightbox:null, shortcutsOpen:false, dragActive:false, controlsCollapsed:window.matchMedia("(max-width:700px)").matches,
     sizeControlKey:""
   };
   let _jid=0, _iid=0; const IMGS={}; let cv=null, off=null, cur=null;
-  let drawing=false, deleting=false, panning=null, movingId=null, moveOff=null, ro=null, cvSize=null;
+  let drawing=false, deleting=null, panning=null, movingId=null, moveOff=null, ro=null, cvSize=null;
   const $ = (id)=>document.getElementById(id);
   const esc = (s)=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
@@ -654,7 +701,8 @@ const BOOT = /*__BOOT__*/;
           </div>
           <div class="modelslot controlfield">
             <label class="toplbl" for="modelSel">Model</label>
-            <select id="modelSel" style="width:100%">${modelOpts}</select>
+            <select id="modelSel" style="width:100%" aria-describedby="modelNote">${modelOpts}</select>
+            <div id="modelNote" class="modelnote" hidden></div>
           </div>
         </div>
         <div id="generationControls" class="controlpanel">
@@ -674,10 +722,10 @@ const BOOT = /*__BOOT__*/;
                 <button class="icon" id="zoompct" style="min-width:42px;height:24px;font-size:11px;color:var(--sub)" data-act="zoomReset" title="Reset zoom (0)">100%</button>
                 <button class="icon" style="width:26px;height:24px;font-size:14px" data-act="zoomIn" title="Zoom in">＋</button>
                 <button class="icon" style="width:26px;height:24px;font-size:12px" data-act="shortcuts" title="Shortcuts (?)">?</button>
-                <button class="icon" style="width:26px;height:24px" data-act="zoomFit" title="Fit (F)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg></button>
+                <button class="icon" style="width:26px;height:24px" data-act="zoomFit" title="Fit to content (F)" aria-label="Fit to content"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg></button>
               </div>
               <div id="hint" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;pointer-events:none;padding:0 24px;text-align:center">
-                <div style="font-size:15px;color:var(--faint)">Drop images or start drawing</div>
+                <div style="font-size:15px;color:var(--faint)">Add, drop or paste images, or start drawing</div>
                 <div class="sub" style="font-size:12px;color:var(--faint);max-width:360px;line-height:1.5">scroll to pan · ⌘/ctrl-scroll to zoom · move tool (V) to drag images</div>
               </div>
             </div>
@@ -688,6 +736,7 @@ const BOOT = /*__BOOT__*/;
           <div id="traycol" style="display:flex;flex-direction:column;min-width:0;min-height:0"></div>
         </div>
       </div>
+      <input type="file" id="fileIn" accept="image/*" multiple hidden>
       <div id="overlays"></div>`;
     // static listeners
     cv = $("cv");
@@ -701,7 +750,9 @@ const BOOT = /*__BOOT__*/;
     wrap.addEventListener("dragleave", ()=>{S.dragActive=false; wrap.style.borderColor="var(--border)"; wrap.style.borderStyle="solid";});
     wrap.addEventListener("drop", onDrop);
     $("modelSel").addEventListener("change", e=>{ S.model=e.target.value; renderTopbar(); renderCost(); });
+    $("fileIn").addEventListener("change", e=>{ addFiles(Array.from(e.target.files||[]),null); e.target.value=""; });
     ro = new ResizeObserver(sizeCanvas); ro.observe(cv);
+    autoTray(false);
     renderTopbar(); renderToolbar(); renderPrompt(); renderCost(); renderTray(); renderSrc(); renderGrid();
     sizeCanvas();
   }
@@ -739,10 +790,18 @@ const BOOT = /*__BOOT__*/;
     toggle.title=S.controlsCollapsed?"Show generation controls":"Hide generation controls";
     $("controlsIcon").innerHTML=panelTopIcon(!S.controlsCollapsed);
   }
+  // A caveat that changes what Generate does (the provider picks the model, why a model is
+  // unavailable). Probe bookkeeping ("not probed yet", "generation verified") stays hidden.
+  function modelNote(meta){
+    const r=meta.reason||"";
+    return r&&(meta.subscription||!meta.enabled)?r.charAt(0).toUpperCase()+r.slice(1):"";
+  }
   function renderTopbar(){
     const focusSnapshot=controlFocusSnapshot();
     $("modelSel").value = S.model;
     const meta=MM[S.model]||{};
+    const note=$("modelNote"), noteText=modelNote(meta);
+    note.textContent=noteText; note.hidden=!noteText;
     // Reset an aspect this model lacks before the sizes are read: they depend on the aspect.
     const supportedAspects=meta.aspectOptions||[];
     if(S.aspect!=="auto"&&!supportedAspects.includes(S.aspect))S.aspect="auto";
@@ -809,11 +868,13 @@ const BOOT = /*__BOOT__*/;
         <button class="icon" style="width:24px;height:28px;font-size:14px;opacity:${S.brushLevel===4?.3:1}" data-act="brushUp" title="Thicker (])">＋</button>
       </div>
       <div class="grp">
+        <button class="tbtn" data-act="addImage" title="Add image (or paste with ⌘V)" aria-label="Add image"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/></svg></button>
+        <button class="tbtn" data-act="removeSel" title="Remove selected image (Delete)" aria-label="Remove selected image"${S.selectedId==null?" disabled":""}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5h6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/></svg></button>
+      </div>
+      <div class="grp">
         <button class="tbtn" data-act="undo" title="Undo (⌘Z)">↩</button>
         <button class="tbtn" data-act="clear" title="Clear canvas">✕</button>
-      </div>
-      <span style="flex:1"></span>
-      ${S.selectedId!=null?'<button data-act="removeSel" title="Remove selected image (Delete)" style="background:none;border:none;color:var(--sub);font-size:11px;cursor:pointer">✕ remove selected image</button>':''}`;
+      </div>`;
     cv.style.cursor = S.tool==="move" ? "default" : "crosshair";
   }
   function renderPrompt(){
@@ -854,16 +915,16 @@ const BOOT = /*__BOOT__*/;
     if (!BOOT.sources.length){ col.style.display="none"; return; }
     col.style.display="flex";
     if (S.srcCollapsed){
-      col.innerHTML = `<button class="card" data-act="toggleSrc" title="Show source images" style="width:44px;display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 0;color:var(--sub);cursor:pointer;border:1px solid var(--border)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg><span style="writing-mode:vertical-rl;font-size:12px;font-weight:600;color:var(--text)">Sources · ${BOOT.sources.length}</span></button>`;
+      col.innerHTML = `<button class="card srcrail" data-act="toggleSrc" title="Show source images"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg><span>Sources · ${BOOT.sources.length}</span></button>`;
       return;
     }
     const thumbs = BOOT.sources.map(s=>`<div><img class="srcthumb" src="/src/${s.idx}" title="Click to load · drag onto canvas" data-act="srcLoad" data-drag="src" data-idx="${s.idx}" draggable="true"><div style="font-size:10px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px">${esc(s.name)}</div></div>`).join("");
-    col.innerHTML = `<div style="width:158px;display:flex;flex-direction:column;gap:8px;min-height:0">
+    col.innerHTML = `<div class="srcpanel">
       <div style="display:flex;align-items:center;gap:6px">
         <span style="font-size:13px;font-weight:600;flex:1">Sources</span>
         <button class="icon" data-act="toggleSrc" title="Collapse" style="width:22px;height:22px;color:var(--sub)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg></button>
       </div>
-      <div style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:2px">${thumbs}</div>
+      <div class="srclist">${thumbs}</div>
     </div>`;
   }
   async function loadHistory(){
@@ -993,18 +1054,30 @@ const BOOT = /*__BOOT__*/;
   // ---------- canvas world ----------
   function sizeCanvas(){
     if(!cv) return;
-    // When the canvas grows or shrinks (a panel opens or closes, the iPad rotates), keep the
-    // point at its centre where it was, so a centred drawing stays centred.
+    // When the canvas grows or shrinks (a panel opens or closes, the iPad rotates): a view the
+    // user never panned or zoomed refits its content; otherwise keep the point at its centre
+    // where it was, so a centred drawing stays centred.
     const cw=cv.clientWidth, ch=cv.clientHeight;
-    if(cvSize&&cw&&ch&&(cw!==cvSize[0]||ch!==cvSize[1])) S.view={...S.view,x:S.view.x+(cw-cvSize[0])/2,y:S.view.y+(ch-cvSize[1])/2};
+    const resized=Boolean(cvSize&&cw&&ch&&(cw!==cvSize[0]||ch!==cvSize[1]));
+    const refit=resized&&!S.viewTouched&&!drawing&&hasContent();
+    if(resized&&!refit) S.view={...S.view,x:S.view.x+(cw-cvSize[0])/2,y:S.view.y+(ch-cvSize[1])/2};
     if(cw&&ch) cvSize=[cw,ch];
     const dpr=window.devicePixelRatio||1;
     const w=Math.max(1,Math.round(cv.clientWidth*dpr)), h=Math.max(1,Math.round(cv.clientHeight*dpr));
     if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
-    redraw();
+    if(refit) zoomFit(); else redraw();
+  }
+  // While nothing has been generated and the user has not opened or closed the Generated panel,
+  // a portrait window (an upright iPad, a phone) keeps it folded so the canvas gets the width.
+  function autoTray(render=true){
+    if(!S.trayAuto||S.jobs.length)return;
+    const fold=window.innerHeight>window.innerWidth;
+    if(fold===S.trayCollapsed)return;
+    S.trayCollapsed=fold;
+    if(render){renderGrid();renderTray();}
   }
   function onWheel(e){
-    e.preventDefault(); const v=S.view;
+    e.preventDefault(); const v=S.view; S.viewTouched=true;
     if(e.ctrlKey||e.metaKey){
       const r=cv.getBoundingClientRect(), mx=e.clientX-r.left, my=e.clientY-r.top;
       const ns=Math.min(8,Math.max(.15,v.s*Math.exp(-e.deltaY*.0022))), k=ns/v.s;
@@ -1013,7 +1086,7 @@ const BOOT = /*__BOOT__*/;
     updateZoom(); redraw();
   }
   function zoomAt(f){
-    const v=S.view, mx=cv.clientWidth/2, my=cv.clientHeight/2;
+    const v=S.view, mx=cv.clientWidth/2, my=cv.clientHeight/2; S.viewTouched=true;
     const ns=Math.min(8,Math.max(.15,v.s*f)), k=ns/v.s;
     S.view={s:ns,x:mx-(mx-v.x)*k,y:my-(my-v.y)*k}; updateZoom(); redraw();
   }
@@ -1026,6 +1099,7 @@ const BOOT = /*__BOOT__*/;
     return x1===Infinity?null:[x1,y1,x2,y2];
   }
   function zoomFit(){
+    S.viewTouched=false;
     const b=contentBounds();
     if(!b){S.view={x:0,y:0,s:1};updateZoom();redraw();return;}
     const m=48, s=Math.min(8,Math.max(.15,Math.min((cv.clientWidth-m*2)/(b[2]-b[0]),(cv.clientHeight-m*2)/(b[3]-b[1]))));
@@ -1037,7 +1111,15 @@ const BOOT = /*__BOOT__*/;
   function toWorld(e){ const r=cv.getBoundingClientRect(), v=S.view; return [((e.clientX-r.left)-v.x)/v.s, ((e.clientY-r.top)-v.y)/v.s]; }
   function hitItem(p){ for(let i=S.items.length-1;i>=0;i--){const it=S.items[i]; if(p[0]>=it.x&&p[0]<=it.x+it.w&&p[1]>=it.y&&p[1]<=it.y+it.h) return it;} return null; }
   function distToStroke(p,st){ let best=Infinity; const pts=st.pts; for(let i=0;i<pts.length-1;i++){const[x1,y1]=pts[i],[x2,y2]=pts[i+1],dx=x2-x1,dy=y2-y1,L2=dx*dx+dy*dy; let t=L2?((p[0]-x1)*dx+(p[1]-y1)*dy)/L2:0; t=Math.max(0,Math.min(1,t)); const ex=x1+dx*t-p[0],ey=y1+dy*t-p[1]; best=Math.min(best,ex*ex+ey*ey);} return Math.sqrt(best); }
-  function deleteAt(p){ const thr=12/S.view.s; const i=S.strokes.findIndex(st=>!st.erase&&distToStroke(p,st)<=Math.max(thr,st.size*2)); if(i>=0){S.strokes.splice(i,1);redraw();} }
+  // One trace-eraser drag is one undoable action, however many strokes it deletes.
+  function deleteAt(p){ const thr=12/S.view.s; const i=S.strokes.findIndex(st=>!st.erase&&distToStroke(p,st)<=Math.max(thr,st.size*2)); if(i>=0){deleting.removed.push({stroke:S.strokes[i],index:i});S.strokes.splice(i,1);redraw();} }
+  // Undo reverses the last stroke action: a drawn or erased stroke goes, trace-erased strokes return.
+  function undo(){
+    const a=S.history.pop(); if(!a)return;
+    if(a.type==="stroke"){const i=S.strokes.lastIndexOf(a.stroke); if(i>=0)S.strokes.splice(i,1);}
+    else for(let k=a.removed.length-1;k>=0;k--){const r=a.removed[k]; S.strokes.splice(Math.min(r.index,S.strokes.length),0,r.stroke);}
+    redraw();
+  }
   function pdown(e){
     e.target.setPointerCapture(e.pointerId); const p=toWorld(e), v=S.view;
     if(e.button===1||S.tool==="move"){
@@ -1046,17 +1128,17 @@ const BOOT = /*__BOOT__*/;
       else {panning={sx:e.clientX,sy:e.clientY,vx:v.x,vy:v.y}; if(S.selectedId!=null){S.selectedId=null;renderToolbar();redraw();}}
       return;
     }
-    if(S.tool==="strokeDel"){deleting=true;deleteAt(p);return;}
+    if(S.tool==="strokeDel"){deleting={type:"delete",removed:[]};deleteAt(p);return;}
     drawing=true; cur={color:S.color,size:BRUSH_PX[S.brushLevel],erase:S.tool==="eraser",pts:[p]};
     hideHint();
   }
   function pmove(e){
-    if(panning){S.view={...S.view,x:panning.vx+(e.clientX-panning.sx),y:panning.vy+(e.clientY-panning.sy)};updateZoom();redraw();return;}
+    if(panning){S.viewTouched=true;S.view={...S.view,x:panning.vx+(e.clientX-panning.sx),y:panning.vy+(e.clientY-panning.sy)};updateZoom();redraw();return;}
     if(movingId!=null){const p=toWorld(e); const it=S.items.find(i=>i.id===movingId); if(it){it.x=p[0]-moveOff[0];it.y=p[1]-moveOff[1];redraw();} return;}
     if(deleting){deleteAt(toWorld(e));return;}
     if(!drawing||!cur)return; cur.pts.push(toWorld(e)); redraw();
   }
-  function pup(){ panning=null;movingId=null; if(deleting){deleting=false;return;} if(!drawing||!cur)return; drawing=false; const c=cur; cur=null; if(c.pts.length<2)c.pts.push([c.pts[0][0]+.5,c.pts[0][1]+.5]); S.strokes.push(c); redraw(); }
+  function pup(){ panning=null;movingId=null; if(deleting){if(deleting.removed.length)S.history.push(deleting);deleting=null;return;} if(!drawing||!cur)return; drawing=false; const c=cur; cur=null; if(c.pts.length<2)c.pts.push([c.pts[0][0]+.5,c.pts[0][1]+.5]); S.strokes.push(c); S.history.push({type:"stroke",stroke:c}); redraw(); }
   function applyStroke(ctx,st){ ctx.globalCompositeOperation=st.erase?"destination-out":"source-over"; ctx.strokeStyle=st.color; ctx.lineWidth=st.erase?st.size*3:st.size; ctx.lineCap="round"; ctx.lineJoin="round"; }
   function strokePath(ctx,st){ ctx.beginPath(); ctx.moveTo(st.pts[0][0],st.pts[0][1]); for(let i=1;i<st.pts.length;i++)ctx.lineTo(st.pts[i][0],st.pts[i][1]); ctx.stroke(); }
   function redraw(){
@@ -1102,14 +1184,19 @@ const BOOT = /*__BOOT__*/;
     const url=e.dataTransfer&&(e.dataTransfer.getData("text/plain")||e.dataTransfer.getData("text/uri-list"));
     // Only same-origin/data URLs — cross-origin http images would taint the canvas and break toDataURL().
     if(url&&(url.indexOf("data:image/")===0||url.indexOf("/gen/")===0||url.indexOf("/src/")===0)){addImage(url,at);return;}
-    const files=(e.dataTransfer&&e.dataTransfer.files)?Array.from(e.dataTransfer.files):[];
-    files.filter(f=>f.type.startsWith("image/")).forEach((f,i)=>{const rd=new FileReader();rd.onload=()=>addImage(rd.result,at?[at[0]+i*40,at[1]+i*40]:null);rd.readAsDataURL(f);});
+    addFiles((e.dataTransfer&&e.dataTransfer.files)?Array.from(e.dataTransfer.files):[],at);
+  }
+  // Image files from a drop, the Add image picker or a paste; each lands 40px further along
+  // from `at` (a world point), or from the canvas centre.
+  function addFiles(files,at){
+    const v=S.view, base=at||(cv?[(cv.clientWidth/2-v.x)/v.s,(cv.clientHeight/2-v.y)/v.s]:[0,0]);
+    files.filter(f=>f&&f.type.startsWith("image/")).forEach((f,i)=>{const rd=new FileReader();rd.onload=()=>addImage(rd.result,[base[0]+i*40,base[1]+i*40]);rd.readAsDataURL(f);});
   }
   function hasContent(){ return S.items.length>0||S.strokes.length>0; }
   function loadSource(idx){
     const name=(BOOT.sources[idx]||{}).name||"this image";
     if(hasContent()&&!confirm(`Replace the canvas with ${name}? Your drawing will be lost.`))return;
-    S.strokes=[]; S.items=[]; S.selectedId=null; renderToolbar(); addImage("/src/"+idx,null,true);
+    S.strokes=[]; S.items=[]; S.history=[]; S.selectedId=null; renderToolbar(); addImage("/src/"+idx,null,true);
   }
 
   const SERVER_UNREACHABLE = "Draw Studio server is no longer reachable. Relaunch `genimg draw`, then Retry.";
@@ -1191,11 +1278,12 @@ const BOOT = /*__BOOT__*/;
     else if(a==="swatch"){S.color=t.dataset.color;setTool("pen");}
     else if(a==="brushDown"){S.brushLevel=Math.max(0,S.brushLevel-1);renderToolbar();}
     else if(a==="brushUp"){S.brushLevel=Math.min(4,S.brushLevel+1);renderToolbar();}
-    else if(a==="undo"){if(S.strokes.length){S.strokes.pop();redraw();}}
-    else if(a==="clear"){if(hasContent()&&!confirm("Clear the canvas? Your drawing will be lost."))return;S.strokes=[];S.items=[];S.selectedId=null;renderToolbar();redraw();const h=$("hint");if(h)h.style.display="flex";}
+    else if(a==="undo"){undo();}
+    else if(a==="addImage"){$("fileIn").click();}
+    else if(a==="clear"){if(hasContent()&&!confirm("Clear the canvas? Your drawing will be lost."))return;S.strokes=[];S.items=[];S.history=[];S.selectedId=null;renderToolbar();redraw();const h=$("hint");if(h)h.style.display="flex";}
     else if(a==="removeSel"){S.items=S.items.filter(it=>it.id!==S.selectedId);S.selectedId=null;renderToolbar();redraw();}
     else if(a==="zoomIn"){zoomAt(1.25);} else if(a==="zoomOut"){zoomAt(.8);}
-    else if(a==="zoomReset"){S.view={x:0,y:0,s:1};updateZoom();redraw();} else if(a==="zoomFit"){zoomFit();}
+    else if(a==="zoomReset"){S.view={x:0,y:0,s:1};S.viewTouched=true;updateZoom();redraw();} else if(a==="zoomFit"){zoomFit();}
     else if(a==="shortcuts"){S.shortcutsOpen=!S.shortcutsOpen;renderOverlays();}
     else if(a==="closeShortcuts"){S.shortcutsOpen=false;renderOverlays();}
     else if(a==="closeLightbox"){S.lightbox=null;renderOverlays();}
@@ -1207,7 +1295,7 @@ const BOOT = /*__BOOT__*/;
     else if(a==="promptDefault"){if(replacePrompt(BOOT.defaultPrompt,"Default"))requestAnimationFrame(()=>$("promptta")?.focus());}
     else if(a==="toggleControls"){S.controlsCollapsed=!S.controlsCollapsed;renderControlsVisibility();}
     else if(a==="generate"){generate();}
-    else if(a==="toggleTray"){S.trayCollapsed=!S.trayCollapsed;renderGrid();renderTray();}
+    else if(a==="toggleTray"){S.trayAuto=false;S.trayCollapsed=!S.trayCollapsed;renderGrid();renderTray();}
     else if(a==="toggleSrc"){S.srcCollapsed=!S.srcCollapsed;renderSrc();}
     else if(a==="srcLoad"){loadSource(parseInt(t.dataset.idx,10));}
     else if(a==="trayScope"){S.trayScope=t.dataset.scope; if(S.trayScope==="all")loadHistory(); else renderTray();}
@@ -1227,7 +1315,7 @@ const BOOT = /*__BOOT__*/;
   });
   window.addEventListener("keydown",(e)=>{
     const tag=(e.target&&e.target.tagName)||""; if(tag==="TEXTAREA"||tag==="INPUT"||tag==="SELECT")return;
-    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="z"){e.preventDefault();if(S.strokes.length){S.strokes.pop();redraw();}return;}
+    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="z"){e.preventDefault();undo();return;}
     if((e.key==="Delete"||e.key==="Backspace")&&S.selectedId!=null){e.preventDefault();S.items=S.items.filter(it=>it.id!==S.selectedId);S.selectedId=null;renderToolbar();redraw();return;}
     if(e.key==="Escape"){S.shortcutsOpen=false;S.lightbox=null;renderOverlays();return;}
     if(e.metaKey||e.ctrlKey||e.altKey)return;
@@ -1236,9 +1324,16 @@ const BOOT = /*__BOOT__*/;
     else if(k==="v"){setTool("move");} else if(k==="p"){setTool("pen");}
     else if(k==="e"){setTool("eraser");} else if(k==="d"){setTool("strokeDel");}
     else if(k==="["){S.brushLevel=Math.max(0,S.brushLevel-1);renderToolbar();} else if(k==="]"){S.brushLevel=Math.min(4,S.brushLevel+1);renderToolbar();}
-    else if(k==="0"){S.view={x:0,y:0,s:1};updateZoom();redraw();} else if(k==="f"){zoomFit();}
+    else if(k==="0"){S.view={x:0,y:0,s:1};S.viewTouched=true;updateZoom();redraw();} else if(k==="f"){zoomFit();}
   });
-  window.addEventListener("resize",sizeCanvas);
+  // ⌘V / Ctrl+V with an image on the clipboard puts it on the canvas; a text paste is left alone.
+  document.addEventListener("paste",(e)=>{
+    const items=e.clipboardData?Array.from(e.clipboardData.items||[]):[];
+    const files=items.filter(i=>i.kind==="file"&&i.type.startsWith("image/")).map(i=>i.getAsFile()).filter(Boolean);
+    if(!files.length)return;
+    e.preventDefault(); addFiles(files,null);
+  });
+  window.addEventListener("resize",()=>{autoTray();sizeCanvas();});
   // The canvas lives only in this tab: warn before a reload or close discards it.
   window.addEventListener("beforeunload",(e)=>{ if(hasContent()){e.preventDefault();e.returnValue="";} });
 

@@ -624,6 +624,14 @@ class BootJsonTests(unittest.TestCase):
     self.assertIn('#studiogrid>.card{grid-column:1;min-height:0;overflow-y:auto}', draw.PAGE)
     self.assertIn('#generateBtn{position:sticky;bottom:0}', draw.PAGE)
 
+  def test_fit_button_uses_a_fit_to_content_glyph(self) -> None:
+    # #95 row 18: the maximise/fullscreen arrows promised a fullscreen mode that does not exist.
+    fit = draw.PAGE[draw.PAGE.index('data-act="zoomFit"'):]
+    fit = fit[:fit.index("</button>")]
+    self.assertIn('title="Fit to content (F)"', fit)
+    self.assertIn('<rect x="8" y="8" width="8" height="8" rx="1"/>', fit)
+    self.assertNotIn('<polyline points="15 3 21 3 21 9"/>', fit)
+
   def test_generated_panel_uses_one_persistent_right_rail(self) -> None:
     self.assertIn('class="trayframe"', draw.PAGE)
     self.assertIn('class="trayframe expanded"', draw.PAGE)
@@ -640,6 +648,21 @@ class StudioModelsTests(unittest.TestCase):
     aliases = [m["alias"] for m in models]
     for a in ("gdm:nb2", "gdm:nbp", "gdm:nb2-lite", "oai:gpt-image-2", "oai:gpt-image-1.5"):
       self.assertIn(a, aliases)
+
+  def test_labels_pair_the_short_alias_with_a_readable_model_name(self) -> None:
+    # #95 row 12: `oai:gpt-image-2.5-sunburst · gpt-image-2.5-sunburst` never matched the
+    # `oai:gi2.5` the docs use, and was cut off in the picker.
+    labels = {m["alias"]: m["label"] for m in draw._studio_models()}
+    picked = ("oai:gpt-image-2.5-sunburst", "oai:gpt-image-2.5-flare", "oai:gpt-image-1-mini",
+              "gdm:nb2", "gdm:nb2-lite", "codex:image")
+    self.assertEqual({alias: labels[alias] for alias in picked}, {
+      "oai:gpt-image-2.5-sunburst": "gi2.5 · GPT Image 2.5 Sunburst",
+      "oai:gpt-image-2.5-flare": "gi2.5-flare · GPT Image 2.5 Flare",
+      "oai:gpt-image-1-mini": "gi1-mini · GPT Image 1 Mini",
+      "gdm:nb2": "nb2 · Gemini 3.1 Flash Image",
+      "gdm:nb2-lite": "nb2-lite · Gemini 3.1 Flash Lite Image",
+      "codex:image": "codex:image · Codex subscription",  # the provider picks the model
+    })
 
   def test_resolution_controls_only_appear_for_models_that_support_them(self) -> None:
     models = {model["alias"]: model for model in draw._studio_models()}
