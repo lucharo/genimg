@@ -21,6 +21,25 @@ genimg draw --model oai:gi2.5 fox-sketch.webp
 - **codex:image** draws on your [Codex subscription](../guide/codex-subscription.md), no API key.
 - `--no-open` prints the URL instead of opening a browser.
 
+## Nano Banana 3 vision tools
+
+Selecting `gdm:nb3` unlocks precision vision controls right in the studio — see
+[Nano Banana 3 vision modes](../guide/nano-banana-3-vision.md) for CLI equivalents:
+
+<figure markdown>
+  ![Draw Studio with gdm:nb3 selected, an amber diagonal-hatch mask painted on the raccoon, the Vision action bar, and a 1-shot fox Before-to-After example pair open](../assets/nb3-vision/draw-studio-nb3.webp)
+  <figcaption>Draw Studio on <code>gdm:nb3</code>: Mask brush (<code>M</code>) with hatched overlay, one-click Vision actions (Cutout RGBA, Split Layers, Export SVG, Upscale 2K/4K, offline Export PNG), and the collapsible 1-shot <b>Before → After</b> example drawer.</figcaption>
+</figure>
+
+- **Mask brush (`M`)**: paints a hatched edit region over the canvas and exports an exact matching
+  binary mask (`--mask`) on Generate while leaving the base canvas clean.
+- **Vision bar**: one-click **Cutout RGBA**, **Split Layers** (results gain a **Load N layers**
+  button that stacks all aligned layers onto the canvas with visibility toggles and `$0` offline
+  **Export PNG**), **Export SVG** (direct `.svg` download link on the tray card), and **Upscale
+  2K / 4K** at native source resolution with alpha preserved.
+- **1-shot example pair**: click **▸ 1-shot pair** (or the `B` / `A` buttons on any source or
+  generated card) to attach a completed **Before → After** pair across any provider.
+
 ## Draw from an iPad
 
 - Draw with a finger or Apple Pencil while the Studio runs on your Mac.

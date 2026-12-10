@@ -17,6 +17,7 @@ nav = [
   { "Guide" = [
     { "Diverse images" = "guide/diversity.md" },
     { "Input and reference images" = "guide/input-images.md" },
+    { "Nano Banana 3 vision modes" = "guide/nano-banana-3-vision.md" },
     { "Codex subscription" = "guide/codex-subscription.md" },
   ] },
   { "Visual tools" = [
