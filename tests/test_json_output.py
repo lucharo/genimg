@@ -192,7 +192,29 @@ class HistoryJsonTests(unittest.TestCase):
 
 
 class ErrorsGoToStderrTests(unittest.TestCase):
-  """A real process: a corrupt config.toml is reported by the top-level handler."""
+  def test_without_json_the_plan_is_on_stdout_and_the_auth_failure_on_stderr(self) -> None:
+    with patch.object(cli.config, "load", return_value={}), \
+         patch.object(cli.auth_resolve, "info", return_value=_UNSET_OPENAI), \
+         patch.object(metadata, "make_id", return_value="gen-1"), \
+         tempfile.TemporaryDirectory() as td:
+      out = Path(td) / "fox.png"
+      result = CliRunner().invoke(cli._app, ["a fox", "-m", "oai:gi2", "-q", "high", "-o", str(out), "--dry-run"])
+
+    self.assertEqual(result.exit_code, 1, result.output)
+    self.assertEqual([" ".join(line.split()) for line in result.stdout.splitlines()], [
+      "genimg openai/unset oai:gpt-image-2 → gpt-image-2",
+      'prompt "a fox"',
+      "params n=1 q=high → 1024x1024",
+      "cost $0.2107 (estimate) id=gen-1",
+      f"output {cli._short_path(out)}",
+      "dry-run: no API call made.",
+    ])
+    self.assertEqual([" ".join(line.split()) for line in result.stderr.splitlines()], [
+      "heads-up: -q high on gpt-image-2 is 30-90s/image. Try -q medium or -q low for speed.",
+      "auth ✗ No openai auth detected.",
+    ])
+
+  # A real process: a corrupt config.toml is reported by the top-level handler.
 
   def test_a_corrupt_config_leaves_stdout_empty_for_json_commands(self) -> None:
     with tempfile.TemporaryDirectory() as home:
