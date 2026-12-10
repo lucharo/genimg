@@ -1027,6 +1027,215 @@ class StudioVisionModesTests(unittest.TestCase):
       with self.assertRaises(ValueError):
         self.studio._resolve_example_image(bad_ex, self.tmp / "ex.png")
 
+  def test_browser_mask_flatten_alignment_and_clean_base_image(self) -> None:
+    """Behavioral JS test: paint a mask over a translated/scaled canvas, run draw.PAGE's
+    real flatten({includeMask:true}) and verify matching dimensions, accurate mask pixel
+    placement, zero amber hatch leakage into the base image, and canvasRev load guard."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+      self.skipTest("node not available")
+
+    js_src = draw.PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
+    # Expose internal helpers at the end of the IIFE for direct behavioral testing without modifying draw.PAGE.
+    hook = "globalThis.__DRAW_TEST__ = { S, IMGS, flatten, pdown, pmove, pup, toWorld, loadLayeredResult, getRev: () => canvasRev };"
+    idx = js_src.rfind("})();")
+    self.assertGreater(idx, 0)
+    instrumented = js_src[:idx] + "\n" + hook + "\n" + js_src[idx:]
+
+    harness = r"""
+const fs = require("fs");
+// Minimal pixel-accurate 2D Canvas mock recording fillRect, drawImage, and horizontal stroke segments.
+function makeCanvas() {
+  const c = { width: 1, height: 1, _buf: null };
+  function ensure() {
+    const need = c.width * c.height * 4;
+    if (!c._buf || c._buf.length !== need) c._buf = new Uint8ClampedArray(need);
+  }
+  function parseColor(col) {
+    if (col === "#fff" || col === "#ffffff") return [255, 255, 255, 255];
+    if (col === "#000" || col === "#000000") return [0, 0, 0, 255];
+    if (col === "#2266cc") return [34, 102, 204, 255];
+    return [128, 128, 128, 255];
+  }
+  function setPx(x, y, rgba) {
+    x = Math.round(x); y = Math.round(y);
+    if (x < 0 || y < 0 || x >= c.width || y >= c.height) return;
+    const o = (y * c.width + x) * 4;
+    c._buf[o] = rgba[0]; c._buf[o+1] = rgba[1]; c._buf[o+2] = rgba[2]; c._buf[o+3] = rgba[3];
+  }
+  const st = { a: 1, d: 1, e: 0, f: 0, fillStyle: "#000", strokeStyle: "#000", lineWidth: 1, pts: [] };
+  const ctx = {
+    get fillStyle() { return st.fillStyle; }, set fillStyle(v) { st.fillStyle = v; },
+    get strokeStyle() { return st.strokeStyle; }, set strokeStyle(v) { st.strokeStyle = v; },
+    get lineWidth() { return st.lineWidth; }, set lineWidth(v) { st.lineWidth = v; },
+    lineCap: "round", lineJoin: "round", globalCompositeOperation: "source-over",
+    setTransform(a, b, sk, d, e, f) { st.a = a; st.d = d; st.e = e; st.f = f; },
+    clearRect(x, y, w, h) { ensure(); c._buf.fill(0); },
+    fillRect(x, y, w, h) {
+      ensure();
+      const rgba = parseColor(st.fillStyle);
+      const x0 = Math.max(0, Math.floor(x * st.a + st.e));
+      const y0 = Math.max(0, Math.floor(y * st.d + st.f));
+      const x1 = Math.min(c.width, Math.ceil((x + w) * st.a + st.e));
+      const y1 = Math.min(c.height, Math.ceil((y + h) * st.d + st.f));
+      for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) setPx(xx, yy, rgba);
+    },
+    drawImage(img, dx, dy, dw, dh) {
+      ensure();
+      if (img._buf) {
+        for (let y = 0; y < Math.min(c.height, img.height); y++) {
+          for (let x = 0; x < Math.min(c.width, img.width); x++) {
+            const o = (y * img.width + x) * 4;
+            if (img._buf[o + 3] > 0) setPx(x, y, [img._buf[o], img._buf[o+1], img._buf[o+2], img._buf[o+3]]);
+          }
+        }
+        return;
+      }
+      const rgba = img._fill || [34, 102, 204, 255];
+      const x0 = Math.max(0, Math.floor(dx * st.a + st.e));
+      const y0 = Math.max(0, Math.floor(dy * st.d + st.f));
+      const x1 = Math.min(c.width, Math.ceil((dx + dw) * st.a + st.e));
+      const y1 = Math.min(c.height, Math.ceil((dy + dh) * st.d + st.f));
+      for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) setPx(xx, yy, rgba);
+    },
+    beginPath() { st.pts = []; },
+    moveTo(x, y) { st.pts.push([x * st.a + st.e, y * st.d + st.f]); },
+    lineTo(x, y) { st.pts.push([x * st.a + st.e, y * st.d + st.f]); },
+    stroke() {
+      ensure();
+      const rgba = parseColor(st.strokeStyle);
+      const r = Math.max(1, Math.round((st.lineWidth * st.a) / 2));
+      for (let i = 1; i < st.pts.length; i++) {
+        const [x0, y0] = st.pts[i - 1], [x1, y1] = st.pts[i];
+        const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0)));
+        for (let k = 0; k <= steps; k++) {
+          const cx = x0 + (x1 - x0) * (k / steps), cy = y0 + (y1 - y0) * (k / steps);
+          for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+            if (dx * dx + dy * dy <= r * r) setPx(cx + dx, cy + dy, rgba);
+          }
+        }
+      }
+    },
+    getImageData() { ensure(); return { data: c._buf }; },
+    createPattern() { return "hatch"; },
+  };
+  c.getContext = () => ctx;
+  c.toDataURL = () => { ensure(); return c; };
+  c.getBoundingClientRect = () => ({ left: 100, top: 50, width: 400, height: 300 });
+  c.setPointerCapture = () => {};
+  c.addEventListener = () => {};
+  c.style = {};
+  c.dataset = {};
+  return c;
+}
+const fakeEl = () => ({
+  innerHTML: "", textContent: "", style: {}, dataset: {}, hidden: false, clientWidth: 400, clientHeight: 300,
+  addEventListener() {}, setAttribute() {}, remove() {}, querySelectorAll: () => [],
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }),
+  setPointerCapture() {}, classList: { toggle() {}, add() {}, remove() {} },
+});
+const els = { cv: makeCanvas() };
+global.document = {
+  getElementById: (id) => (els[id] || (els[id] = fakeEl())),
+  createElement: (tag) => (tag === "canvas" ? makeCanvas() : fakeEl()),
+  querySelectorAll: () => [],
+  querySelector: () => null,
+  addEventListener() {},
+  body: { appendChild() {} },
+};
+global.window = { devicePixelRatio: 1, addEventListener() {}, innerWidth: 1440, innerHeight: 900 };
+global.ResizeObserver = class { observe() {} };
+global.requestAnimationFrame = (fn) => fn();
+global.setInterval = () => 0;
+global.confirm = () => true;
+const pendingImgs = [];
+global.Image = class {
+  set src(v) { this._src = v; pendingImgs.push(this); }
+  get src() { return this._src; }
+};
+
+const boot = {
+  sources: [],
+  models: [{ alias: "gdm:nb3", label: "gdm:nb3", provider: "google", enabled: true, maskEdit: true, transparent: true, svgLayering: true, upscaleResolutions: ["2K", "4K"], resolutions: ["1K", "2K"], aspects: ["1:1"], thinkingOptions: ["minimal", "medium", "high"], qualityOptions: [] }],
+  providers: { google: { label: "Google", ok: true } },
+  providerOrder: ["google"],
+  defaultModel: "gdm:nb3",
+  defaultPrompt: "Edit",
+  promptStarters: [],
+  genDir: "~/.genimg/generations",
+};
+const code = fs.readFileSync(process.argv[2], "utf8").replace("/*__BOOT__*/", JSON.stringify(boot));
+eval(code);
+
+const T = globalThis.__DRAW_TEST__;
+// 1. Place a known blue 200x100 image at world (-100, -50) under a translated + scaled viewport.
+const img = { naturalWidth: 200, naturalHeight: 100, _fill: [34, 102, 204, 255] };
+T.IMGS[1] = img;
+T.S.items.push({ id: 1, url: "/src/0", x: -100, y: -50, w: 200, h: 100, hidden: false, name: "Base" });
+T.S.view = { x: 260, y: 180, s: 1.5 };
+T.S.tool = "mask";
+T.S.brushLevel = 2; // BRUSH_PX[2] = 6 -> mask width = 24 world units
+
+// Paint a mask stroke over the RIGHT half of the image (world x = +30..+70, y = 0) using real screen pointer coords.
+const toScreen = (wx, wy) => ({
+  clientX: 100 + wx * T.S.view.s + T.S.view.x,
+  clientY: 50 + wy * T.S.view.s + T.S.view.y,
+  button: 0, pointerId: 1, target: els.cv,
+});
+T.pdown(toScreen(30, 0));
+T.pmove(toScreen(70, 0));
+T.pup();
+
+const flat = T.flatten({ includeMask: true, noPad: true });
+const baseC = flat.url, maskC = flat.maskUrl;
+const pxAt = (can, x, y) => {
+  const o = (y * can.width + x) * 4;
+  return [can._buf[o], can._buf[o+1], can._buf[o+2], can._buf[o+3]];
+};
+// Check left half (unmasked, x = 25% width, y = 50% height) vs right half (masked, x = 75% width, y = 50% height).
+const lx = Math.floor(baseC.width * 0.25), rx = Math.floor(baseC.width * 0.75), my = Math.floor(baseC.height * 0.5);
+const out = {
+  sameDims: baseC.width === maskC.width && baseC.height === maskC.height && baseC.width === 400 && baseC.height === 200,
+  baseLeft: pxAt(baseC, lx, my),
+  baseRight: pxAt(baseC, rx, my),
+  maskLeft: pxAt(maskC, lx, my),
+  maskRight: pxAt(maskC, rx, my),
+};
+
+// 2. Verify canvasRev cancels loadLayeredResult if user edits canvas mid-load.
+T.S.jobs.push({ id: "j1", status: "done", layers: [{ url: "/gen/l0.png" }, { url: "/gen/l1.png" }] });
+T.loadLayeredResult("j1");
+// Simulate user painting a new stroke BEFORE the async layer images finish loading.
+T.S.tool = "pen";
+T.pdown(toScreen(-40, 0));
+T.pmove(toScreen(-20, 0));
+T.pup();
+pendingImgs.forEach((im) => { im.naturalWidth = 100; im.naturalHeight = 100; im.onload(); });
+out.keptOriginalItem = T.S.items.length === 1 && T.S.items[0].name === "Base";
+out.keptNewStroke = T.S.strokes.length === 1;
+console.log(JSON.stringify(out));
+"""
+    js_file = self.tmp / "draw_instrumented.js"
+    harness_file = self.tmp / "draw_harness.js"
+    js_file.write_text(instrumented, encoding="utf-8")
+    harness_file.write_text(harness, encoding="utf-8")
+    proc = subprocess.run([node, str(harness_file), str(js_file)], capture_output=True, text=True, timeout=15)
+    self.assertEqual(proc.returncode, 0, proc.stderr)
+    data = json.loads(proc.stdout.strip())
+    self.assertTrue(data["sameDims"], data)
+    # Base image is pure original blue everywhere (ZERO amber hatch leakage on masked right half!)
+    self.assertEqual(data["baseLeft"], [34, 102, 204, 255])
+    self.assertEqual(data["baseRight"], [34, 102, 204, 255])
+    # Mask is black on unmasked left half and white on masked right half
+    self.assertEqual(data["maskLeft"], [0, 0, 0, 255])
+    self.assertEqual(data["maskRight"], [255, 255, 255, 255])
+    # Async loadLayeredResult did not clobber edits made mid-load
+    self.assertTrue(data["keptOriginalItem"], data)
+    self.assertTrue(data["keptNewStroke"], data)
+
 
 if __name__ == "__main__":
   unittest.main()

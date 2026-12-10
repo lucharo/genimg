@@ -781,7 +781,7 @@ const BOOT = /*__BOOT__*/;
     lightbox:null, shortcutsOpen:false, dragActive:false, controlsCollapsed:false,
     sizeControlKey:""
   };
-  let _jid=0, _iid=0; const IMGS={}; let cv=null, off=null, maskOff=null, maskPat=null, cur=null;
+  let _jid=0, _iid=0, canvasRev=0; const IMGS={}; let cv=null, off=null, maskOff=null, maskPat=null, cur=null;
   let drawing=false, deleting=false, panning=null, movingId=null, moveOff=null, ro=null, cvSize=null;
   const $ = (id)=>document.getElementById(id);
   const esc = (s)=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -1289,7 +1289,7 @@ const BOOT = /*__BOOT__*/;
   function toWorld(e){ const r=cv.getBoundingClientRect(), v=S.view; return [((e.clientX-r.left)-v.x)/v.s, ((e.clientY-r.top)-v.y)/v.s]; }
   function hitItem(p){ for(let i=S.items.length-1;i>=0;i--){const it=S.items[i]; if(!it.hidden&&p[0]>=it.x&&p[0]<=it.x+it.w&&p[1]>=it.y&&p[1]<=it.y+it.h) return it;} return null; }
   function distToStroke(p,st){ let best=Infinity; const pts=st.pts; for(let i=0;i<pts.length-1;i++){const[x1,y1]=pts[i],[x2,y2]=pts[i+1],dx=x2-x1,dy=y2-y1,L2=dx*dx+dy*dy; let t=L2?((p[0]-x1)*dx+(p[1]-y1)*dy)/L2:0; t=Math.max(0,Math.min(1,t)); const ex=x1+dx*t-p[0],ey=y1+dy*t-p[1]; best=Math.min(best,ex*ex+ey*ey);} return Math.sqrt(best); }
-  function deleteAt(p){ const thr=12/S.view.s; const i=S.strokes.findIndex(st=>!st.erase&&distToStroke(p,st)<=Math.max(thr,st.size*2)); if(i>=0){S.strokes.splice(i,1);redraw();} }
+  function deleteAt(p){ const thr=12/S.view.s; const i=S.strokes.findIndex(st=>!st.erase&&distToStroke(p,st)<=Math.max(thr,st.size*2)); if(i>=0){S.strokes.splice(i,1);canvasRev++;redraw();} }
   function pdown(e){
     e.target.setPointerCapture(e.pointerId); const p=toWorld(e), v=S.view;
     if(e.button===1||S.tool==="move"){
@@ -1299,7 +1299,7 @@ const BOOT = /*__BOOT__*/;
       return;
     }
     if(S.tool==="strokeDel"){deleting=true;deleteAt(p);return;}
-    drawing=true;
+    drawing=true; canvasRev++;
     if(S.tool==="mask"){
       cur={mask:true,size:BRUSH_PX[S.brushLevel]*4,pts:[p]};
     } else {
@@ -1309,11 +1309,11 @@ const BOOT = /*__BOOT__*/;
   }
   function pmove(e){
     if(panning){S.view={...S.view,x:panning.vx+(e.clientX-panning.sx),y:panning.vy+(e.clientY-panning.sy)};updateZoom();redraw();return;}
-    if(movingId!=null){const p=toWorld(e); const it=S.items.find(i=>i.id===movingId); if(it){it.x=p[0]-moveOff[0];it.y=p[1]-moveOff[1];redraw();} return;}
+    if(movingId!=null){const p=toWorld(e); const it=S.items.find(i=>i.id===movingId); if(it){it.x=p[0]-moveOff[0];it.y=p[1]-moveOff[1];canvasRev++;redraw();} return;}
     if(deleting){deleteAt(toWorld(e));return;}
     if(!drawing||!cur)return; cur.pts.push(toWorld(e)); redraw();
   }
-  function pup(){ panning=null;movingId=null; if(deleting){deleting=false;return;} if(!drawing||!cur)return; drawing=false; const c=cur; cur=null; if(c.pts.length<2)c.pts.push([c.pts[0][0]+.5,c.pts[0][1]+.5]); if(c.mask){S.maskStrokes.push(c);renderToolbar();} else {S.strokes.push(c);renderVisionBar();} redraw(); }
+  function pup(){ panning=null;movingId=null; if(deleting){deleting=false;return;} if(!drawing||!cur)return; drawing=false; const c=cur; cur=null; if(c.pts.length<2)c.pts.push([c.pts[0][0]+.5,c.pts[0][1]+.5]); canvasRev++; if(c.mask){S.maskStrokes.push(c);renderToolbar();} else {S.strokes.push(c);renderVisionBar();} redraw(); }
   function applyStroke(ctx,st){ ctx.globalCompositeOperation=st.erase?"destination-out":"source-over"; ctx.strokeStyle=st.color; ctx.lineWidth=st.erase?st.size*3:st.size; ctx.lineCap="round"; ctx.lineJoin="round"; }
   function strokePath(ctx,st){ ctx.beginPath(); ctx.moveTo(st.pts[0][0],st.pts[0][1]); for(let i=1;i<st.pts.length;i++)ctx.lineTo(st.pts[i][0],st.pts[i][1]); ctx.stroke(); }
   function maskHatchPattern(ctx){
@@ -1367,8 +1367,10 @@ const BOOT = /*__BOOT__*/;
 
   // ---------- images ----------
   function addImage(url, at, fit, opts){
+    canvasRev++;
     const img=new Image();
     img.onload=()=>{
+      canvasRev++;
       const id=++_iid; IMGS[id]=img;
       let w=img.naturalWidth,h=img.naturalHeight; const sc=Math.min(1,640/Math.max(w,h)); w*=sc; h*=sc;
       let cx,cy;
@@ -1385,7 +1387,8 @@ const BOOT = /*__BOOT__*/;
     const job=S.jobs.find(j=>j.id===jobId);
     if(!job||!job.layers||!job.layers.length)return;
     if(hasContent()&&!confirm(`Replace the canvas with ${job.layers.length} decomposed layers? Your current canvas will be replaced.`))return;
-    // Stage all layer loads before touching existing canvas state so a broken load loses nothing.
+    // Stage all layer loads before touching existing canvas state; abort if user edits canvas mid-load.
+    const startRev=canvasRev;
     const loaded=new Array(job.layers.length);
     let pending=job.layers.length, failed=false;
     job.layers.forEach((layer,idx)=>{
@@ -1394,6 +1397,11 @@ const BOOT = /*__BOOT__*/;
         if(failed)return;
         loaded[idx]={img,layer};
         if(--pending===0){
+          if(canvasRev!==startRev){
+            toast("Cancelled layer load — canvas changed while loading");
+            return;
+          }
+          canvasRev++;
           S.strokes=[]; S.maskStrokes=[]; S.items=[]; S.selectedId=null;
           const first=loaded[0].img;
           let w=first.naturalWidth,h=first.naturalHeight; const sc=Math.min(1,640/Math.max(w,h)); w*=sc; h*=sc;
@@ -1429,7 +1437,7 @@ const BOOT = /*__BOOT__*/;
   function loadSource(idx){
     const name=(BOOT.sources[idx]||{}).name||"this image";
     if(hasContent()&&!confirm(`Replace the canvas with ${name}? Your drawing will be lost.`))return;
-    S.strokes=[]; S.maskStrokes=[]; S.items=[]; S.selectedId=null; renderToolbar(); renderLayers(); addImage("/src/"+idx,null,true,{name});
+    canvasRev++; S.strokes=[]; S.maskStrokes=[]; S.items=[]; S.selectedId=null; renderToolbar(); renderLayers(); addImage("/src/"+idx,null,true,{name});
   }
 
   const SERVER_UNREACHABLE = "Draw Studio server is no longer reachable. Relaunch `genimg draw`, then Retry.";
@@ -1572,11 +1580,11 @@ const BOOT = /*__BOOT__*/;
     else if(a==="swatch"){S.color=t.dataset.color;setTool("pen");}
     else if(a==="brushDown"){S.brushLevel=Math.max(0,S.brushLevel-1);renderToolbar();}
     else if(a==="brushUp"){S.brushLevel=Math.min(4,S.brushLevel+1);renderToolbar();}
-    else if(a==="undo"){if(S.tool==="mask"&&S.maskStrokes.length){S.maskStrokes.pop();renderToolbar();redraw();}else if(S.strokes.length){S.strokes.pop();renderVisionBar();redraw();}}
-    else if(a==="clearMask"){S.maskStrokes=[];renderToolbar();redraw();}
-    else if(a==="clear"){if(hasContent()&&!confirm("Clear the canvas? Your drawing will be lost."))return;S.strokes=[];S.maskStrokes=[];S.items=[];S.selectedId=null;renderToolbar();renderLayers();renderVisionBar();redraw();const h=$("hint");if(h)h.style.display="flex";}
-    else if(a==="removeSel"){S.items=S.items.filter(it=>it.id!==S.selectedId);S.selectedId=null;renderToolbar();renderLayers();renderVisionBar();redraw();}
-    else if(a==="toggleLayer"){e.stopPropagation();const id=parseInt(t.dataset.id,10);const it=S.items.find(x=>x.id===id);if(it){it.hidden=!it.hidden;renderLayers();renderVisionBar();redraw();}}
+    else if(a==="undo"){if(S.tool==="mask"&&S.maskStrokes.length){S.maskStrokes.pop();canvasRev++;renderToolbar();redraw();}else if(S.strokes.length){S.strokes.pop();canvasRev++;renderVisionBar();redraw();}}
+    else if(a==="clearMask"){S.maskStrokes=[];canvasRev++;renderToolbar();redraw();}
+    else if(a==="clear"){if(hasContent()&&!confirm("Clear the canvas? Your drawing will be lost."))return;canvasRev++;S.strokes=[];S.maskStrokes=[];S.items=[];S.selectedId=null;renderToolbar();renderLayers();renderVisionBar();redraw();const h=$("hint");if(h)h.style.display="flex";}
+    else if(a==="removeSel"){S.items=S.items.filter(it=>it.id!==S.selectedId);S.selectedId=null;canvasRev++;renderToolbar();renderLayers();renderVisionBar();redraw();}
+    else if(a==="toggleLayer"){e.stopPropagation();const id=parseInt(t.dataset.id,10);const it=S.items.find(x=>x.id===id);if(it){it.hidden=!it.hidden;canvasRev++;renderLayers();renderVisionBar();redraw();}}
     else if(a==="selectLayer"){const id=parseInt(t.dataset.id,10);S.selectedId=id;S.tool="move";renderToolbar();renderLayers();redraw();}
     else if(a==="exportCanvas"){exportCanvasPng();}
     else if(a==="loadLayers"){loadLayeredResult(t.dataset.id);}
@@ -1626,8 +1634,8 @@ const BOOT = /*__BOOT__*/;
   });
   window.addEventListener("keydown",(e)=>{
     const tag=(e.target&&e.target.tagName)||""; if(tag==="TEXTAREA"||tag==="INPUT"||tag==="SELECT")return;
-    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="z"){e.preventDefault();if(S.tool==="mask"&&S.maskStrokes.length){S.maskStrokes.pop();renderToolbar();redraw();}else if(S.strokes.length){S.strokes.pop();renderVisionBar();redraw();}return;}
-    if((e.key==="Delete"||e.key==="Backspace")&&S.selectedId!=null){e.preventDefault();S.items=S.items.filter(it=>it.id!==S.selectedId);S.selectedId=null;renderToolbar();renderLayers();renderVisionBar();redraw();return;}
+    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="z"){e.preventDefault();if(S.tool==="mask"&&S.maskStrokes.length){S.maskStrokes.pop();canvasRev++;renderToolbar();redraw();}else if(S.strokes.length){S.strokes.pop();canvasRev++;renderVisionBar();redraw();}return;}
+    if((e.key==="Delete"||e.key==="Backspace")&&S.selectedId!=null){e.preventDefault();S.items=S.items.filter(it=>it.id!==S.selectedId);S.selectedId=null;canvasRev++;renderToolbar();renderLayers();renderVisionBar();redraw();return;}
     if(e.key==="Escape"){S.shortcutsOpen=false;S.lightbox=null;renderOverlays();return;}
     if(e.metaKey||e.ctrlKey||e.altKey)return;
     const k=e.key.toLowerCase();
