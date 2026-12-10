@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,8 +19,13 @@ _READY = AuthInfo("direct", "env", "-", "KEY", True)
 _FOX = Path(__file__).resolve().parents[1] / "docs" / "assets" / "fox-1.webp"
 
 
+def _plain(text: str) -> str:
+  """Without ANSI styling: CI (GITHUB_ACTIONS) makes typer's help and usage errors colour."""
+  return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+
 def _flat(text: str) -> str:
-  return " ".join(text.split())
+  return " ".join(_plain(text).split())
 
 
 def _dry_run(*args: str, cfg: dict | None = None, auth: AuthInfo = _READY):
@@ -103,7 +109,7 @@ class HelpAndUsageTests(unittest.TestCase):
     result = CliRunner().invoke(cli._app, ["a fox", "-m", "gdm:nb2", "-n", "0"])
 
     self.assertEqual(result.exit_code, 2)
-    self.assertEqual(result.stderr.splitlines()[:2],
+    self.assertEqual(_plain(result.stderr).splitlines()[:2],
                      ['Usage: genimg "PROMPT" [REF_PATHS...] [OPTIONS]', "Try 'genimg -h' for help."])
 
   def test_bare_genimg_prints_help_and_succeeds(self) -> None:
