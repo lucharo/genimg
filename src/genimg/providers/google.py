@@ -133,9 +133,26 @@ def _stable_id(model_id: str) -> str:
   return model_id[: -len("-preview")] if model_id.endswith("-preview") else model_id
 
 
+_FORMAT_MIME = {
+  "PNG": "image/png",
+  "JPEG": "image/jpeg",
+  "WEBP": "image/webp",
+  "GIF": "image/gif",
+}
+
+
 def _image_part_from_path(path: Path) -> types.Part:
-  mime, _ = mimetypes.guess_type(str(path))
-  return types.Part.from_bytes(data=path.read_bytes(), mime_type=mime or "image/png")
+  """Read an input image and label its Part with its actual encoded MIME type, not just filename."""
+  raw = path.read_bytes()
+  mime: str | None = None
+  try:
+    with Image.open(io.BytesIO(raw)) as img:
+      mime = _FORMAT_MIME.get((img.format or "").upper())
+  except (OSError, ValueError):
+    pass
+  if not mime:
+    mime = mimetypes.guess_type(str(path))[0] or "image/png"
+  return types.Part.from_bytes(data=raw, mime_type=mime)
 
 
 def _encode_mask_pair(base_path: Path, mask_path: Path) -> tuple[bytes, bytes]:
@@ -209,18 +226,31 @@ def _input_paths_set(req: GenerateRequest) -> set[Path]:
   return {p.expanduser().resolve(strict=False) for p in sources}
 
 
+def _collides(candidate: Path, reserved: set[Path]) -> bool:
+  resolved = candidate.expanduser().resolve(strict=False)
+  if resolved in reserved:
+    return True
+  if candidate.exists():
+    for existing in reserved:
+      if existing.exists():
+        try:
+          if candidate.samefile(existing):
+            return True
+        except OSError:
+          pass
+  return False
+
+
 def _avoid_input_collision(candidate: Path, reserved: set[Path]) -> Path:
   """Return `candidate` if it does not collide with any input/already-written path, else add a suffix."""
-  resolved = candidate.expanduser().resolve(strict=False)
-  if resolved not in reserved:
-    reserved.add(resolved)
+  if not _collides(candidate, reserved):
+    reserved.add(candidate.expanduser().resolve(strict=False))
     return candidate
   stem, suffix = candidate.stem, candidate.suffix
   for k in range(1, 1000):
     alt = candidate.with_name(f"{stem}_out{k}{suffix}")
-    alt_res = alt.expanduser().resolve(strict=False)
-    if alt_res not in reserved:
-      reserved.add(alt_res)
+    if not _collides(alt, reserved):
+      reserved.add(alt.expanduser().resolve(strict=False))
       return alt
   raise RuntimeError(f"could not pick a non-colliding output path for {candidate}")
 
@@ -428,7 +458,7 @@ class GeminiImageGen(IImageGen):
       return saved, usage
 
     if len(media_parts) == 1:
-      return _write_inline_part(media_parts[0], out), usage
+      return _write_inline_part(media_parts[0], _avoid_input_collision(out, reserved)), usage
 
     # Multi-layer output (e.g. background + transparent foreground layers in one call).
     paths: list[Path] = []
@@ -453,12 +483,12 @@ class GeminiImageGen(IImageGen):
                  "composition, palette, and mood; no two alike")
     resp = self._call_with_retry(client, req.model, self._contents(f"{header}: {req.prompt}", req),
                                  self._config(req, vertex=vertex))
+    reserved = _input_paths_set(req)
     paths: list[Path] = []
     for part in resp.parts:
       if part.inline_data is not None and len(paths) < req.n:
-        out = self.numbered_path(req.output, len(paths), req.n)
-        part.as_image().save(out)
-        paths.append(out)
+        out = _avoid_input_collision(self.numbered_path(req.output, len(paths), req.n), reserved)
+        paths.append(_write_inline_part(part, out))
     if not paths:
       raise RuntimeError("No image returned. Likely a safety filter — rephrase the prompt.")
     if len(paths) < req.n:

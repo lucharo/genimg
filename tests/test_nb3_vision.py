@@ -432,6 +432,36 @@ class GeminiVisionModesTests(unittest.TestCase):
     self.assertEqual(step2_part.inline_data.mime_type, "image/jpeg")
     self.assertEqual(step2_part.inline_data.data, mid_jpeg)
 
+  def test_upscale_detects_jpeg_bytes_under_png_filename(self) -> None:
+    fake_png = self.tmp / "misnamed.png"
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (77, 88, 99)).save(buf, format="JPEG")
+    fake_png.write_bytes(buf.getvalue())
+    part = gp._image_part_from_path(fake_png)
+    self.assertEqual(part.inline_data.mime_type, "image/jpeg")
+    self.assertEqual(part.inline_data.data, buf.getvalue())
+
+  def test_single_and_case_insensitive_collision_guards(self) -> None:
+    # Single-raster -n 2 with input image_1.png and -o image.png must not overwrite image_1.png.
+    src = _make_png(self.tmp / "image_1.png", (64, 64), color=(1, 2, 3))
+    src_bytes = src.read_bytes()
+    r1 = _gemini_resp([gtypes.Part.from_bytes(data=_png_bytes((64, 64), color=(9, 9, 9)), mime_type="image/png")])
+    r2 = _gemini_resp([gtypes.Part.from_bytes(data=_png_bytes((64, 64), color=(8, 8, 8)), mime_type="image/png")])
+    client = _RecordingGeminiClient([r1, r2])
+    with patch.object(gp, "get_client", return_value=client):
+      res = generate(GenerateRequest(prompt="edit", output=self.tmp / "image.png", model="gdm:nb3",
+                                     input=src, n=2))
+    self.assertEqual(src.read_bytes(), src_bytes)
+    self.assertIn(self.tmp / "image_1_out1.png", res.paths)
+
+    # Case-insensitive filesystem identity check via samefile().
+    upper = _make_png(self.tmp / "Photo_preview.PNG", (32, 32), color=(4, 5, 6))
+    reserved = {upper.resolve()}
+    lower = self.tmp / "Photo_preview.png"
+    picked = gp._avoid_input_collision(lower, reserved)
+    if lower.exists() and lower.samefile(upper):
+      self.assertEqual(picked.name, "Photo_preview_out1.png")
+
   def test_draw_studio_status_recognizes_multilayer_outputs(self) -> None:
     from unittest.mock import MagicMock
 
