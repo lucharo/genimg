@@ -137,12 +137,12 @@ genimg "Convert this architecture diagram into a clean, faithful editable layere
 
 <div class="grid" markdown>
 ![Original SVG render produced by gdm:nb3 with 15 live text nodes](../assets/nb3-vision/svg-original.webp){ width="420" }
-![Same SVG after editing 4 labels and recolouring the right-hand column from red to teal offline with no API call](../assets/nb3-vision/svg-edited-offline.webp){ width="420" }
+![Same SVG after editing 4 labels and recolouring the bottom warning banner from red to teal offline with no API call](../assets/nb3-vision/svg-edited-offline.webp){ width="420" }
 </div>
 
 *Live run: `gdm:nb3 --svg` produced 15 live `<text>` nodes. Changing four labels and recolouring
-the right-hand "WITH AGENTS" column from red (`#cc322d`) to teal (`#0f766e`) took a plain text edit
-+ `rsvg-convert` at **$0**.*
+the bottom warning banner from red (`#cc322d`) to teal (`#0f766e`) took a plain text edit +
+`rsvg-convert` at **$0**.*
 
 - `--svg` sets a 300 s client timeout automatically (complex vectorization can take 60–180 s).
 - `genimg history view` displays the companion `_preview.png` while `Enter` opens the `.svg`.
