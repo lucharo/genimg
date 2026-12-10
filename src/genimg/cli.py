@@ -427,9 +427,9 @@ def _run(
     ) as progress:
       label = _progress_label(n, grid, mode)
       progress.add_task(label, total=None)
-      # Providers print diagnostics (a model's text reply, a retry) with print(): under --json
-      # they go to stderr so stdout stays one JSON document.
-      with contextlib.redirect_stdout(sys.stderr) if json_out else contextlib.nullcontext():
+      # Providers print diagnostics (a model's text reply, a retry) with print(): they are notes,
+      # so they go to stderr, and stdout keeps only the plan and results (one JSON document with --json).
+      with contextlib.redirect_stdout(sys.stderr):
         result = run_generate(req, profile=profile, auth_mode=auth)
   except RuntimeError as e:
     err_console.print(f"[red]error:[/red] {e}")
