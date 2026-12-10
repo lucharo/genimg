@@ -12,6 +12,7 @@ Pick by job, then check what each model costs in money and time.
 | Photographic or painterly | `gdm:nbp` or `gdm:nb3` |
 | Cheap, fast exploration | `gdm:nb2`, or `gdm:nb2-lite` at about 3 s |
 | Top benchmark score, time no object | `oai:gi2.5` |
+| Self-hosted / open-weight models | See [Running image models yourself](../guide/local-models.md) (needs a big GPU; not practical on a laptop) |
 
 ## Quality against cost
 
