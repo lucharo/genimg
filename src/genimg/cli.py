@@ -369,7 +369,9 @@ def _run(
   if {"region", "project"} <= provider.flags:
     plan_region = region or spec.region or "global"
     params.append(f"region={plan_region}{'' if region else ' (default)'}")
-    vertex_project = auth_info.endpoint if auth_info.mode.startswith("vertex") and auth_info.endpoint != "-" else None
+    # The service-account route's project label is the one it sends. The gcloud ADC route picks its
+    # project when the client is built (possibly from gcloud itself), so a dry run shows only --project.
+    vertex_project = auth_info.endpoint if auth_info.mode == "vertex" and auth_info.endpoint != "-" else None
     plan_project = project or vertex_project
     if plan_project:
       params.append(f"project={plan_project}")

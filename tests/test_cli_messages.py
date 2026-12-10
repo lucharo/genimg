@@ -226,6 +226,12 @@ class DryRunPlanTests(unittest.TestCase):
     params = next(line for line in result.stdout.splitlines() if "params" in line)
     self.assertEqual(_flat(params), "params n=1 r=1K (provider default) a=16:9 region=us-central1 project=my-proj")
 
+  def test_adc_plan_shows_no_project_it_cannot_know_without_gcloud(self) -> None:
+    adc = AuthInfo("vertex_adc", "env", "proj-from-sa-json", "gcloud ADC", True)
+    result, _ = _dry_run("a fox", "-m", "gdm:nb2", "-r", "2K", auth=adc)
+    params = next(line for line in result.stdout.splitlines() if "params" in line)
+    self.assertEqual(_flat(params), "params n=1 r=2K region=global (default)")
+
   def test_json_plan_carries_the_same_region_and_project(self) -> None:
     import json
     result, _ = _dry_run("a fox", "-m", "gdm:nb2", "--region", "us-central1", "--project", "my-proj", "--json")
