@@ -30,8 +30,8 @@ The Python lines each part mirrors:
 | Provider calls: OpenAI and Azure (`providers/openai.py`), Gemini and Vertex (`providers/google.py`), Codex (`providers/codex.py`) | 929 | `openai` 7.72 and `@google/genai` 3.9 on npm cover the same requests, including Gemini `thinkingLevel` and `imageConfig`; Codex drives a CLI |
 | Model catalogue: aliases (`registry.py`), capabilities per model (in each provider) | ~250 | Today this is Python code, not data |
 | Cost: rates and usage pricing (`cost.py`, rate tables in `providers/openai.py`) | ~180 | Needed for the cost line the tool returns |
-| Auth and saved profiles (`auth/`, `config.py`) | 851 | API keys, Azure, Vertex application default credentials, the Codex login; reading `config.toml` so `genimg setup` still counts |
-| Generation records: sidecars, history, diverse variants (`metadata.py`, `history.py`, `diversify.py`) | 373 | So `genimg history` and `genimg cost` still see images made in Pi |
+| Auth and saved profiles (`auth/`, `config.py`) | 851 | API keys, Azure, Vertex application default credentials, the Codex login; reading `~/.config/genimg/config.toml` (or `GENIMG_CONFIG_HOME`) so `genimg setup` still counts |
+| Generation records: sidecars, history, diverse variants (`metadata.py`, `history.py`, `diversify.py`) | 373 | Written under `~/.genimg` (or `GENIMG_HOME`) so `genimg history` and `genimg cost` still see images made in Pi |
 | **Total** | **~2,580** | Against 7,062 lines of genimg |
 
 ## What stays in Python
@@ -69,7 +69,7 @@ on both sides.
 
 | Work | Where | Hours |
 | --- | --- | ---: |
-| `--json` report on the generation command | genimg | 2 |
+| `--json` report on the generation command: paths, model and cost from the sidecar, plus the errors of variants that failed (the sidecar does not record them) | genimg | 2 |
 | Codex provider in TypeScript, writing genimg-compatible sidecars | pi-genimg | 6 |
 | pi-genimg: native for `codex:image`, the CLI with `--json` for everything else | pi-genimg | 3 |
 | Tests and one real Codex generation | both | 2 |
