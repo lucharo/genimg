@@ -7,7 +7,7 @@ dedicated modes:
 | Capability | CLI flag / command | `gdm:nb3` | `gdm:nb2` / `gdm:nbp` | `oai:gi2` / `oai:gi2.5` |
 | --- | --- | :---: | :---: | :---: |
 | 1-shot Before → After example pairs | `-e BEFORE:AFTER` | ✅ | ✅ | ✅ |
-| Binary mask region editing (unchanged outside) | `--mask MASK.png` | ✅ | ❌ | ❌ |
+| Binary mask region editing (preserves unmasked regions) | `--mask MASK.png` | ✅ | ❌ | ❌ |
 | Native RGBA alpha cutout & multi-layer splits | `--transparent` | ✅ | ❌ | ❌ |
 | Flat PNG → editable layered SVG (live `<text>`) | `--svg` | ✅ | ❌ | ❌ |
 | Direct 2K / 4K / 8K upsampling (0 thinking tokens) | `genimg upscale` | ✅ | ❌ | ❌ |
@@ -64,7 +64,7 @@ genimg "Replace ONLY the preview inside the white masked region with a clean fla
 
 <div class="grid" markdown>
 ![Original Draw Studio screenshot with the masked region hatched in amber](../assets/nb3-vision/mask-overlay.webp){ width="420" }
-![Result: only the masked preview card changed to a coffee cup; all surrounding UI stayed pixel-locked](../assets/nb3-vision/mask-result.webp){ width="420" }
+![Result: only the masked preview card changed to a coffee cup; surrounding UI stayed nearly untouched](../assets/nb3-vision/mask-result.webp){ width="420" }
 </div>
 
 *Live run: `gdm:nb3`, `1440x900` custom dimensions. Outside the mask, 99.4% of pixels differed by
@@ -137,11 +137,12 @@ genimg "Convert this architecture diagram into a clean, faithful editable layere
 
 <div class="grid" markdown>
 ![Original SVG render produced by gdm:nb3 with 15 live text nodes](../assets/nb3-vision/svg-original.webp){ width="420" }
-![Same SVG after editing 4 labels and recolouring red accents to teal offline with no API call](../assets/nb3-vision/svg-edited-offline.webp){ width="420" }
+![Same SVG after editing 4 labels and recolouring the right-hand column from red to teal offline with no API call](../assets/nb3-vision/svg-edited-offline.webp){ width="420" }
 </div>
 
 *Live run: `gdm:nb3 --svg` produced 15 live `<text>` nodes. Changing four labels and recolouring
-the `#cc322d` accent to `#0f766e` took a plain text edit + `rsvg-convert` at **$0**.*
+the right-hand "WITH AGENTS" column from red (`#cc322d`) to teal (`#0f766e`) took a plain text edit
++ `rsvg-convert` at **$0**.*
 
 - `--svg` sets a 300 s client timeout automatically (complex vectorization can take 60–180 s).
 - `genimg history view` displays the companion `_preview.png` while `Enter` opens the `.svg`.
