@@ -459,8 +459,6 @@ def _run(
     return
 
   t0 = time.time()
-  # Path helpers only plan; the folder is made here, once the run is real (a dry run writes nothing).
-  out_path.parent.mkdir(parents=True, exist_ok=True)
 
   req = GenerateRequest(
     prompt=prompt, output=out_path, model=resolved,
@@ -471,6 +469,8 @@ def _run(
     mode=mode, diverse=diverse,
   )
   try:
+    # Path helpers only plan; the folder is made here, once the run is real (a dry run writes nothing).
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     with Progress(
       SpinnerColumn(),
       TextColumn("[progress.description]{task.description}"),

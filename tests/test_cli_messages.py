@@ -269,6 +269,20 @@ class RealRunTests(unittest.TestCase):
     self.assertEqual(result.exit_code, 2, result.output)
     self.assertEqual(seen, [True])
 
+  def test_an_output_folder_that_cannot_be_made_is_a_clean_error(self) -> None:
+    with tempfile.TemporaryDirectory() as td:
+      blocker = Path(td) / "file"
+      blocker.write_text("not a folder")
+      with patch.object(cli.config, "load", return_value={}), \
+           patch.object(cli.auth_resolve, "info", return_value=_READY), \
+           patch.object(cli, "run_generate") as run_generate:
+        result = CliRunner().invoke(cli._app, ["a fox", "-m", "gdm:nb2", "-o", str(blocker / "fox.png")])
+
+    self.assertEqual(result.exit_code, 2, result.output)
+    self.assertIsInstance(result.exception, SystemExit)
+    self.assertTrue(result.stderr.startswith("error (FileExistsError)"), result.stderr)
+    run_generate.assert_not_called()
+
   def test_project_flag_reaches_the_gemini_client(self) -> None:
     from genimg import generate
     from genimg.interfaces import GenerateRequest
