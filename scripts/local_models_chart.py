@@ -163,7 +163,7 @@ def draw(theme: str) -> Path:
   fig.text(
     0.02,
     0.905,
-    "Short prompts unless noted · peak memory in brackets · *2 non-interleaved prompts under heavy load",
+    "Short prompts unless noted · peak memory in brackets · * two non-interleaved prompts under heavy load",
     fontsize=9,
     color=t["muted"],
     ha="left",
