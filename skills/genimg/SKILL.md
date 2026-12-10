@@ -23,7 +23,7 @@ description: Generate and edit raster images with the genimg CLI (OpenAI GPT Ima
 | Structured diagrams: arrows, labelled cells, fixed layout | `gdm:nb2` to explore, `gdm:nbp` for finals (see *Diagrams*) |
 | No API key, the user's ChatGPT subscription | `codex:image` |
 
-`genimg models` lists every model; `--aliases` adds the alias mappings.
+`genimg models` lists every model; `--aliases` adds the alias mappings. `genimg models --json` gives each model's aliases, resolutions, aspect ratios, pixel sizes, qualities, thinking levels, max inputs and unit prices.
 
 - **GPT Image 2.5:** `oai:gi2.5` (`gpt-image-2.5-sunburst`) and `oai:gi2.5-flare` generate and edit, and add `-q xhigh` and `-q max`. Availability depends on the endpoint, so the first real generation is what proves the model serves. On 2.5's cheaper price grid, `high` costs what gi2 `medium` does. The model comparisons in this skill were measured on gpt-image-2, not 2.5.
 - **Nano Banana 3:** `gdm:nb3` (`gemini-nano-banana-3`, GA 8 December 2026) renders up to 8K (`-r 8K`, about $0.34 and 30 s) and costs $0.034 at 1K, a quarter of `gdm:nbp`. It was tested on Vertex AI, where it serves on the global endpoint only. It is not yet in this skill's model comparisons. `gdm:nb2.1` is the same price, up to 4K.
@@ -53,6 +53,7 @@ description: Generate and edit raster images with the genimg CLI (OpenAI GPT Ima
 | `--grid` | `-g` | flag | with `-n >= 2`, also writes an HTML grid under `~/.genimg/grids/` |
 | `--open` | | flag | opens the grid (or the single image) in the browser; steals focus on macOS |
 | `--dry-run` | | flag | prints model, resolved size, cost and planned paths; no API call |
+| `--json` | | flag | stdout is only JSON: the plan with `--dry-run`, else the written paths, metadata path and cost; errors and warnings go to stderr |
 
 `codex:image` accepts none of `-q -r --thinking --auth --region --project --mode batch`; `-a` becomes a prompt request.
 
@@ -143,4 +144,4 @@ genimg "warm cinematic photo of a mountain cabin at night" -m gdm:nbp -o cabin.p
 
 - Before reporting spend, billing, provenance or speed, read [references/cost-and-provenance.md](references/cost-and-provenance.md).
 - Before cropping, matting out a background, slicing a sprite sheet, or embedding images in an HTML page of your own, read [references/post-processing.md](references/post-processing.md).
-- `genimg history` lists recent generations (`--json` gives absolute paths); `genimg history view` is a TUI for the user to browse every image.
+- `genimg history` lists recent generations (`--json` gives absolute paths and leaves out the C2PA manifests; `--full` keeps them); `genimg history view` is a TUI for the user to browse every image.

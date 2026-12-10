@@ -28,6 +28,7 @@ genimg "PROMPT" [REF_PATHS...] [OPTIONS]
 | `--grid` | `-g` | | With 2 or more takes, also writes an HTML grid. |
 | `--open` | | | Opens the grid, or the image, in the browser. |
 | `--dry-run` | | | Prints model, size, cost and output path. No API call. Exits `1` when auth is not ready. |
+| `--json` | | | Prints only JSON on stdout: the plan with `--dry-run`, else the written paths, metadata path and recorded cost. Notes and errors go to stderr. |
 | `--quality` | `-q` | `low medium high auto`; GPT Image 2.5 adds `xhigh max` | OpenAI only. Default `medium`. |
 | `--auth` | | `azure` \| `direct` | OpenAI only. Forces an auth mode for this run. |
 | `--thinking` | | `minimal` \| `high` | Gemini 3.1 Flash Image and Flash Lite Image only. |
@@ -68,7 +69,7 @@ genimg auth \
 | Flag | Effect |
 | --- | --- |
 | `--check` | Runs a tiny live generation per provider. Codex checks the login only. |
-| `--json` | JSON output. |
+| `--json` | JSON output. `models_listed` and `models_total` count the cached probes of registry models; a provider that picks its own model (`runtime_selected: true`, Codex) has `null` counts, and its `ok` is its readiness. |
 | `--modes` | Lists every auth mode and the env vars it detects. |
 
 ## genimg models { data-toc-label="models" }
@@ -89,8 +90,8 @@ genimg models clear-default
 | Flag or subcommand | Effect |
 | --- | --- |
 | `--refresh` | Probes again instead of reading the cache. |
-| `--aliases` | Includes alias-only entries. |
-| `--json` | JSON output. |
+| `--aliases` | Adds an aliases column to the table. |
+| `--json` | JSON output. Each model also lists its `aliases`, `resolutions`, `aspect_ratios`, `sizes` (pixel sizes, where the model has a fixed table), `qualities`, `thinking_levels`, `batch`, `max_inputs`, `billing` and `unit_price_usd` (per quality and resolution, at the default aspect ratio). |
 | `set-default ALIAS` | Saves a default, so you can drop `--model`. Takes an alias or a model id. |
 | `get-default` | Prints the saved default. |
 | `clear-default` | Removes it; `--model` is required again. |
@@ -111,7 +112,8 @@ genimg history view
 | --- | --- |
 | `--limit`, `-n` | Rows, 1 to 200. Default 20. |
 | `--summary` | Total spend instead of rows. |
-| `--json` | JSON output. |
+| `--json` | JSON output, without each image's C2PA manifest. |
+| `--full` | With `--json`, keeps the manifests. |
 | `view` | Browses every generation in the terminal with image previews. `yi` copies the image, `yp` its path, `?` lists keys. Without a terminal it exits `1`; use `--json`. |
 
 ## genimg cost { data-toc-label="cost" }
@@ -205,8 +207,8 @@ genimg skills path [SKILL]
   of generating. `genimg -- WORD` generates it.
 - An empty prompt exits `2`.
 - A `2` alone does not prove a request reached the provider.
-- `--json` forms print only JSON. Other output is for people and may shorten your home directory to
-  `~`.
+- `--json` forms print only JSON on stdout, with absolute paths. Errors and warnings go to stderr.
+  Other output is for people and may shorten your home directory to `~`.
 
 ## Files
 
