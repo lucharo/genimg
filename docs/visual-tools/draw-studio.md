@@ -29,16 +29,16 @@ Selecting `gdm:nb3` unlocks precision vision controls right in the studio — se
 
 <figure markdown>
   ![Draw Studio with gdm:nb3 selected, an amber diagonal-hatch mask painted on the raccoon, the Vision action bar, and a 1-shot fox Before-to-After example pair open](../assets/nb3-vision/draw-studio-nb3.webp)
-  <figcaption>Draw Studio on <code>gdm:nb3</code>: Mask brush (<code>M</code>) with hatched overlay, one-click Vision actions (Cutout, Split layers, Vector SVG, Upscale 2K/4K, offline PNG export) with visual Before → After hover previews, and the collapsible 1-shot <b>Before → After</b> example drawer.</figcaption>
+  <figcaption>Draw Studio on <code>gdm:nb3</code>: Mask brush (<code>M</code>) with hatched overlay, toolbar offline PNG export, one-click Vision actions (Cutout, Split layers, Vector SVG, Upscale 2K/4K) with visual Before → After hover previews, and the collapsible 1-shot <b>Before → After</b> example drawer.</figcaption>
 </figure>
 
 - **Mask brush (`M`)**: paints a hatched edit region over the canvas and exports an exact matching
   binary mask (`--mask`) on Generate while leaving the base canvas clean.
-- **Vision bar**: hover or focus any Vision button (or the Mask brush) for a visual Before → After
-  preview card. One-click **Cutout**, **Split layers** (results gain a **Load N layers** button
-  that stacks all aligned layers onto the canvas with visibility toggles and `$0` offline **PNG**
-  export), **Vector SVG** (direct `.svg` download link on the tray card), and **Upscale 2K / 4K**
-  at native source resolution with alpha preserved.
+- **Vision bar**: hover or focus any Vision button (or the Mask brush / toolbar Export PNG button)
+  for a visual Before → After preview card. One-click **Cutout**, **Split layers** (results gain
+  a **Load N layers** button that stacks all aligned layers onto the canvas with visibility toggles
+  and `$0` offline **Export PNG**), **Vector SVG** (direct `.svg` download link on the tray card),
+  and **Upscale 2K / 4K** at native source resolution with alpha preserved.
 - **1-shot example pair**: click **▸ Before → After** (or the `B` / `A` buttons on any source or
   generated card) to attach a completed **Before → After** pair across any provider.
 

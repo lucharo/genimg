@@ -452,6 +452,63 @@ class VisionPopoverTests(StudioBrowserCase):
     page.locator('[data-vtip="mask"]').click()
     pop.wait_for(state="detached")
 
+  def test_export_png_stays_available_on_non_vision_model_with_single_image(self) -> None:
+    source = write_source_png(Path(tempfile.mkdtemp()))
+    _, page = self.open_studio(1280, 800, [source], default_model="gdm:nb2")
+    export_btn = page.locator('#toolbar [data-act="exportCanvas"]')
+    export_btn.wait_for(state="visible")
+    self.assertTrue(export_btn.is_disabled())
+
+    page.click('[data-act="srcLoad"]')
+    page.wait_for_selector("#hint", state="hidden")
+    self.assertTrue(export_btn.is_enabled())
+
+  def test_short_desktop_window_with_example_drawer_and_tall_prompt_keeps_layout_clean(self) -> None:
+    source = write_source_png(Path(tempfile.mkdtemp()))
+    _, page = self.open_studio(1280, 600, [source], default_model="gdm:nb3")
+    page.click('[data-act="srcLoad"]')
+    page.wait_for_selector("#hint", state="hidden")
+    page.click('[data-act="toggleExample"]')
+    page.wait_for_selector(".exdrawer", state="visible")
+    # Enlarge the prompt textarea so the composer exceeds the short card height and scrolls.
+    page.evaluate("""() => {
+      const ta = document.getElementById("promptta");
+      ta.style.height = "360px";
+    }""")
+
+    # At scrollTop=0: Generate stays sticky and clickable inside the card, and rows never overlap.
+    layout = page.evaluate("""() => {
+      const cv = document.getElementById("cvwrap").getBoundingClientRect();
+      const vb = document.getElementById("visionbar").getBoundingClientRect();
+      const comp = document.querySelector(".composer").getBoundingClientRect();
+      return {
+        cvAboveVision: cv.bottom <= vb.top + 1,
+        visionAboveComposer: vb.bottom <= comp.top + 1,
+      };
+    }""")
+    reach = page.evaluate(GENERATE_REACH_JS)
+
+    self.assertEqual(layout, {"cvAboveVision": True, "visionAboveComposer": True})
+    self.assertEqual(reach, {"inViewport": True, "inCard": True, "hitsGenerate": True,
+                             "promptAboveGenerate": True})
+
+  def test_narrow_tablet_header_wraps_without_overflow_or_theme_button_overlap(self) -> None:
+    _, page = self.open_studio(720, 800, default_model="gdm:nb2")
+    metrics = page.evaluate("""() => {
+      const cp = document.getElementById("generationControls").getBoundingClientRect();
+      const th = document.querySelector(".headutil").getBoundingClientRect();
+      const overlap = !(cp.right <= th.left + 1 || th.right <= cp.left + 1 ||
+                        cp.bottom <= th.top + 1 || th.bottom <= cp.top + 1);
+      return {
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        overlap,
+        themeInViewport: th.right <= window.innerWidth + 1,
+        controlsInViewport: cp.right <= window.innerWidth + 1,
+      };
+    }""")
+    self.assertEqual(metrics, {"overflow": 0, "overlap": False,
+                               "themeInViewport": True, "controlsInViewport": True})
+
 
 if __name__ == "__main__":
   unittest.main()

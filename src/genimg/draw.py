@@ -770,7 +770,7 @@ PAGE = r"""<!doctype html>
   .brandname{font-size:15px;font-weight:650;letter-spacing:-.25px;color:var(--text)}
   .brandsub{font-size:12px;font-weight:500;color:var(--sub)}
   .modelslot{width:236px;flex:0 1 236px}
-  .controlpanel{display:flex;align-items:flex-end;gap:10px;flex:1;min-width:0}
+  .controlpanel{display:flex;align-items:flex-end;gap:10px;flex:1 0 auto;flex-wrap:wrap;max-width:100%}
   .controltoggle{height:34px;padding:0 10px;background:var(--panel);border:1px solid var(--border);border-radius:7px;color:var(--control-sub);font:inherit;font-size:11.5px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;order:2;margin-left:auto}
   .controltoggleinner{display:flex;align-items:center;gap:6px}
   .controltoggle:hover{background:var(--btn);color:var(--text);border-color:var(--btnb)}
@@ -805,14 +805,13 @@ PAGE = r"""<!doctype html>
   .srcthumb{width:100%;border-radius:6px;display:block;cursor:pointer;background:#fff;border:1px solid var(--border)}
   .srcthumb:hover{border-color:var(--accent)}
 
-  /* ---------- Canvas stage & toolbar ---------- */
-  .canvasstage{flex:1;display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0;position:relative}
+  /* ---------- Canvas toolbar ---------- */
   .swatchbtn{width:20px;height:20px;border-radius:5px;cursor:pointer;padding:0;border:2px solid transparent;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
   .swatchbtn.on{border-color:var(--text);box-shadow:0 0 0 1px var(--card),inset 0 0 0 1px rgba(0,0,0,.12)}
   .maskbadge{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border:1.5px dashed #d97706;border-radius:6px;font-size:11.5px;font-weight:500;color:var(--text);background:color-mix(in srgb,#d97706 10%,var(--card))}
 
   /* ---------- Vision bar + layer bar ---------- */
-  .visionbar,.layerbar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:5px 7px;background:var(--panel);border:1px solid var(--border);border-radius:8px}
+  .visionbar,.layerbar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:5px 7px;background:var(--panel);border:1px solid var(--border);border-radius:8px;flex-shrink:0}
   .barlbl{font-size:11.5px;color:var(--sub);font-weight:500;padding:0 4px}
   .vbtn{background:var(--card);border:1px solid var(--border);color:var(--text);height:28px;padding:0 8px;border-radius:6px;font-size:11.5px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;transition:border-color .12s,background .12s}
   .vbtn-row{display:inline-flex;align-items:center;gap:5px}
@@ -833,14 +832,13 @@ PAGE = r"""<!doctype html>
   .vpop-meta{display:inline-block;margin-top:6px;font-size:10.5px;font-weight:500;color:var(--sub);background:var(--panel);border:1px solid var(--border);border-radius:5px;padding:2px 6px}
 
   /* ---------- Unified prompt composer ---------- */
-  .composer{display:flex;flex-direction:column;gap:6px;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:8px 10px}
+  .composer{display:flex;flex-direction:column;gap:6px;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:8px 10px;flex-shrink:0}
   .composer-top{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
   .promptchip{background:var(--card);border:1px solid var(--border);color:var(--sub);height:24px;padding:0 8px;border-radius:6px;font-size:11.5px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
   .promptchip:hover{color:var(--text);border-color:var(--btnb)}
   .promptchip.on{border-color:var(--accent)!important;color:var(--text)!important;background:color-mix(in srgb,var(--accent) 12%,var(--card))!important}
   #promptta{background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;line-height:1.5;padding:8px 11px;font-family:inherit;width:100%;resize:vertical}
-  .composer-foot{display:flex;align-items:center;gap:8px}
-  .genbtn{background:var(--cta-bg);border:1px solid transparent;color:var(--cta-fg);font-size:13.5px;font-weight:600;height:38px;padding:0 16px;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:background .12s,opacity .12s;margin-left:auto}
+  .genbtn{background:var(--cta-bg);border:1px solid transparent;color:var(--cta-fg);font-size:13.5px;font-weight:600;height:38px;padding:0 16px;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:background .12s,opacity .12s;align-self:flex-end;flex-shrink:0;z-index:3;box-shadow:0 2px 10px rgba(0,0,0,.14)}
   .genbtn:hover:not(:disabled){background:var(--cta-hover)}
   .genbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .exdrawer{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;padding:8px;background:var(--card);border:1px solid var(--border);border-radius:8px}
@@ -888,7 +886,7 @@ PAGE = r"""<!doctype html>
     .srcrail span{writing-mode:horizontal-tb}
     #studiogrid{display:flex!important;flex-direction:column}
     #studiogrid>.card{overflow:visible}
-    #generateBtn{position:static;width:100%}
+    #generateBtn{position:static;width:100%;align-self:stretch}
     #splith{display:none!important}
     #cvwrap{flex:none!important;height:min(56vh,480px);min-height:260px!important}
     .trayframe:not(.expanded) .trayrail{width:100%;flex:none;height:40px;flex-direction:row;justify-content:center;padding:0 12px}
@@ -1095,6 +1093,7 @@ const BOOT = /*__BOOT__*/;
       b.title = lbl;
       b.setAttribute("aria-label", lbl);
     }
+    if(cvSize) redraw();
   }
 
   // ---------- static shell ----------
@@ -1133,30 +1132,26 @@ const BOOT = /*__BOOT__*/;
         <div id="studiogrid" style="flex:1;display:grid;gap:10px;min-height:0;min-width:0">
           <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0">
             <div id="layerbar" hidden></div>
-            <div class="canvasstage">
-              <div id="toolbar" style="display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap"></div>
-              <div id="cvwrap" style="position:relative;background:var(--cv-bg);border:1px solid var(--border);border-radius:8px;overflow:hidden;flex:1;min-height:320px">
-                <canvas id="cv" style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair"></canvas>
-                <div class="zoompill">
-                  <button class="icon" style="width:24px;height:24px;font-size:13px" data-act="zoomOut" title="Zoom out">−</button>
-                  <button class="icon" id="zoompct" style="min-width:40px;height:24px;font-size:11px" data-act="zoomReset" title="Reset zoom (0)">100%</button>
-                  <button class="icon" style="width:24px;height:24px;font-size:13px" data-act="zoomIn" title="Zoom in">＋</button>
-                  <button class="icon" style="width:24px;height:24px;font-size:11.5px" data-act="shortcuts" title="Shortcuts (?)">?</button>
-                  <button class="icon" style="width:24px;height:24px" data-act="zoomFit" title="Fit to content (F)" aria-label="Fit to content"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg></button>
-                </div>
-                <div id="hint" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;pointer-events:none;padding:0 24px;text-align:center">
-                  <div style="font-size:14px;font-weight:500;color:var(--sub)">Add, drop, or paste an image — or start sketching</div>
-                  <div class="sub" style="font-size:12px;color:var(--faint);max-width:360px;line-height:1.5">Scroll to pan · ⌘/ctrl-scroll to zoom · Move (V) to arrange layers</div>
-                </div>
+            <div id="toolbar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0"></div>
+            <div id="cvwrap" style="position:relative;background:var(--cv-bg);border:1px solid var(--border);border-radius:8px;overflow:hidden;flex:1 0 320px;min-height:320px">
+              <canvas id="cv" style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair"></canvas>
+              <div class="zoompill">
+                <button class="icon" style="width:24px;height:24px;font-size:13px" data-act="zoomOut" title="Zoom out">−</button>
+                <button class="icon" id="zoompct" style="min-width:40px;height:24px;font-size:11px" data-act="zoomReset" title="Reset zoom (0)">100%</button>
+                <button class="icon" style="width:24px;height:24px;font-size:13px" data-act="zoomIn" title="Zoom in">＋</button>
+                <button class="icon" style="width:24px;height:24px;font-size:11.5px" data-act="shortcuts" title="Shortcuts (?)">?</button>
+                <button class="icon" style="width:24px;height:24px" data-act="zoomFit" title="Fit to content (F)" aria-label="Fit to content"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg></button>
+              </div>
+              <div id="hint" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;pointer-events:none;padding:0 24px;text-align:center">
+                <div style="font-size:14px;font-weight:500;color:var(--sub)">Add, drop, or paste an image — or start sketching</div>
+                <div class="sub" style="font-size:12px;color:var(--faint);max-width:360px;line-height:1.5">Scroll to pan · ⌘/ctrl-scroll to zoom · Move (V) to arrange layers</div>
               </div>
             </div>
             <div id="visionbar" hidden></div>
             <div class="composer">
               <div id="promptbox" style="display:flex;flex-direction:column;gap:6px"></div>
-              <div class="composer-foot">
-                <button id="generateBtn" class="genbtn" data-act="generate"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/></svg><span>Generate</span><span id="costtext" style="font-weight:400;opacity:.75;font-size:12px"></span></button>
-              </div>
             </div>
+            <button id="generateBtn" class="genbtn" data-act="generate"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/></svg><span>Generate</span><span id="costtext" style="font-weight:400;opacity:.75;font-size:12px"></span></button>
           </div>
           <div id="splith" data-act="split" style="cursor:col-resize;width:12px;margin:0 -3px;display:flex;align-items:center;justify-content:center;touch-action:none"><div style="width:3px;height:48px;background:var(--btnb);border-radius:2px"></div></div>
           <div id="traycol" style="display:flex;flex-direction:column;min-width:0;min-height:0"></div>
@@ -1290,7 +1285,7 @@ const BOOT = /*__BOOT__*/;
         ${tool("eraser",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>',"Eraser (E)")}
         ${tool("strokeDel",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/></svg>',"Trace eraser (D) — delete a whole stroke")}
       </div>
-      <div class="swatches" style="display:flex;gap:5px;align-items:center">
+      <div class="swatches" style="display:flex;gap:4px;align-items:center">
         ${sw}
         <span style="position:relative;width:20px;height:20px;display:inline-block">
           <span style="position:absolute;inset:0;border-radius:5px;background:conic-gradient(#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00);border:2px solid ${customSel?'var(--text)':'var(--border)'};box-sizing:border-box"></span>
@@ -1308,6 +1303,7 @@ const BOOT = /*__BOOT__*/;
       </div>
       <div class="grp">
         <button class="tbtn" data-act="undo" title="Undo (⌘Z)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></button>
+        <button class="tbtn" data-act="exportCanvas" data-vtip="export" title="Export canvas PNG ($0)" aria-label="Export canvas PNG"${hasVisibleContent()?"":" disabled"}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
         <button class="tbtn" data-act="clear" title="Clear canvas"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button>
       </div>
       ${maskBadge}`;
@@ -1333,8 +1329,7 @@ const BOOT = /*__BOOT__*/;
       cutout:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="4"/></svg>',
       layers:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
       svg:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><circle cx="11" cy="11" r="2"/></svg>',
-      upscale:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
-      export:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>'
+      upscale:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'
     };
     const mkBtn=(act,tipKey,ico,label,extraAttrs="")=>
       `<button type="button" class="vbtn" data-act="${act}" data-vtip="${tipKey}" ${extraAttrs} ${hasImg?'':'disabled'}><span class="vbtn-row">${ico}<span>${label}</span></span></button>`;
@@ -1348,7 +1343,7 @@ const BOOT = /*__BOOT__*/;
     if(!btns.length){ bar.hidden=true; bar.innerHTML=""; return; }
     bar.hidden=false;
     bar.className="visionbar";
-    bar.innerHTML=`<span class="barlbl">Vision</span>${btns.join("")}<span style="flex:1"></span><button type="button" class="microbtn" data-act="exportCanvas" data-vtip="export" ${hasImg?'':'disabled'} style="height:26px;padding:0 8px;font-size:11px">PNG</button>`;
+    bar.innerHTML=`<span class="barlbl">Vision</span>${btns.join("")}`;
   }
   function renderPrompt(){
     const starters=(BOOT.promptStarters||[]).map((p,i)=>{
@@ -1652,7 +1647,7 @@ const BOOT = /*__BOOT__*/;
   function hitItem(p){ for(let i=S.items.length-1;i>=0;i--){const it=S.items[i]; if(!it.hidden&&p[0]>=it.x&&p[0]<=it.x+it.w&&p[1]>=it.y&&p[1]<=it.y+it.h) return it;} return null; }
   function distToStroke(p,st){ let best=Infinity; const pts=st.pts; for(let i=0;i<pts.length-1;i++){const[x1,y1]=pts[i],[x2,y2]=pts[i+1],dx=x2-x1,dy=y2-y1,L2=dx*dx+dy*dy; let t=L2?((p[0]-x1)*dx+(p[1]-y1)*dy)/L2:0; t=Math.max(0,Math.min(1,t)); const ex=x1+dx*t-p[0],ey=y1+dy*t-p[1]; best=Math.min(best,ex*ex+ey*ey);} return Math.sqrt(best); }
   // One trace-eraser drag is one undoable action, however many strokes it deletes.
-  function deleteAt(p){ const thr=12/S.view.s; const i=S.strokes.findIndex(st=>!st.erase&&distToStroke(p,st)<=Math.max(thr,st.size*2)); if(i>=0){deleting.removed.push({stroke:S.strokes[i],index:i});S.strokes.splice(i,1);canvasRev++;renderLayers();renderVisionBar();redraw();} }
+  function deleteAt(p){ const thr=12/S.view.s; const i=S.strokes.findIndex(st=>!st.erase&&distToStroke(p,st)<=Math.max(thr,st.size*2)); if(i>=0){deleting.removed.push({stroke:S.strokes[i],index:i});S.strokes.splice(i,1);canvasRev++;renderToolbar();renderLayers();renderVisionBar();redraw();} }
   // Undo reverses the last stroke action: drawn, mask, or trace-erased strokes.
   function undo(){
     if(S.tool==="mask"&&S.maskStrokes.length){
@@ -1695,7 +1690,7 @@ const BOOT = /*__BOOT__*/;
     if(deleting){deleteAt(toWorld(e));return;}
     if(!drawing||!cur)return; cur.pts.push(toWorld(e)); redraw();
   }
-  function pup(){ panning=null;movingId=null; if(deleting){if(deleting.removed.length)S.history.push(deleting);deleting=null;return;} if(!drawing||!cur)return; drawing=false; const c=cur; cur=null; if(c.pts.length<2)c.pts.push([c.pts[0][0]+.5,c.pts[0][1]+.5]); canvasRev++; if(c.mask){S.maskStrokes.push(c);S.history.push({type:"mask",stroke:c});renderToolbar();} else {S.strokes.push(c);S.history.push({type:"stroke",stroke:c});renderLayers();renderVisionBar();} redraw(); }
+  function pup(){ panning=null;movingId=null; if(deleting){if(deleting.removed.length)S.history.push(deleting);deleting=null;return;} if(!drawing||!cur)return; drawing=false; const c=cur; cur=null; if(c.pts.length<2)c.pts.push([c.pts[0][0]+.5,c.pts[0][1]+.5]); canvasRev++; if(c.mask){S.maskStrokes.push(c);S.history.push({type:"mask",stroke:c});renderToolbar();} else {S.strokes.push(c);S.history.push({type:"stroke",stroke:c});renderToolbar();renderLayers();renderVisionBar();} redraw(); }
   function applyStroke(ctx,st){ ctx.globalCompositeOperation=st.erase?"destination-out":"source-over"; ctx.strokeStyle=st.color; ctx.lineWidth=st.erase?st.size*3:st.size; ctx.lineCap="round"; ctx.lineJoin="round"; }
   function strokePath(ctx,st){ ctx.beginPath(); ctx.moveTo(st.pts[0][0],st.pts[0][1]); for(let i=1;i<st.pts.length;i++)ctx.lineTo(st.pts[i][0],st.pts[i][1]); ctx.stroke(); }
   function maskHatchPattern(ctx){
@@ -1981,7 +1976,7 @@ const BOOT = /*__BOOT__*/;
     else if(a==="clearMask"){S.maskStrokes=[];S.history=S.history.filter(h=>h.type!=="mask");canvasRev++;renderToolbar();redraw();}
     else if(a==="clear"){if(hasContent()&&!confirm("Clear the canvas? Your drawing will be lost."))return;canvasRev++;S.strokes=[];S.maskStrokes=[];S.items=[];S.history=[];S.selectedId=null;renderToolbar();renderLayers();renderVisionBar();redraw();const h=$("hint");if(h)h.style.display="flex";}
     else if(a==="removeSel"){S.items=S.items.filter(it=>it.id!==S.selectedId);S.selectedId=null;canvasRev++;renderToolbar();renderLayers();renderVisionBar();redraw();}
-    else if(a==="toggleLayer"){e.stopPropagation();const id=parseInt(t.dataset.id,10);const it=S.items.find(x=>x.id===id);if(it){it.hidden=!it.hidden;canvasRev++;renderLayers();renderVisionBar();redraw();}}
+    else if(a==="toggleLayer"){e.stopPropagation();const id=parseInt(t.dataset.id,10);const it=S.items.find(x=>x.id===id);if(it){it.hidden=!it.hidden;canvasRev++;renderToolbar();renderLayers();renderVisionBar();redraw();}}
     else if(a==="selectLayer"){const id=parseInt(t.dataset.id,10);S.selectedId=id;S.tool="move";renderToolbar();renderLayers();redraw();}
     else if(a==="exportCanvas"){exportCanvasPng();}
     else if(a==="loadLayers"){loadLayeredResult(t.dataset.id);}
