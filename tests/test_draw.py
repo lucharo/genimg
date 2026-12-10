@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from _studio_server import start_studio
 from typer.testing import CliRunner
 
 from genimg import cli, draw, metadata
@@ -295,25 +296,7 @@ class OriginGuardTests(unittest.TestCase):
 
 class GenerateHttpTests(unittest.TestCase):
   def setUp(self) -> None:
-    self.tmp = Path(tempfile.mkdtemp())
-    self._patches = [
-      patch.object(metadata, "GENIMG_HOME", self.tmp),
-      patch.object(metadata, "GEN_DIR", self.tmp / "generations"),
-      patch.object(draw.discovery, "load_fresh_cache", return_value=None),
-      patch.object(draw.auth_resolve, "all_info", return_value={
-        "google": AuthInfo("vertex", "env", "-", "GOOGLE_APPLICATION_CREDENTIALS", True),
-        "openai": AuthInfo("azure", "env", "-", "AZURE_OPENAI_API_KEY", True),
-        "codex": AuthInfo("unset", "-", "-", "-", False, "Run `codex login`")}),
-    ]
-    for p in self._patches:
-      p.start()
-      self.addCleanup(p.stop)
-    self.studio = draw.Studio([], "gdm:nb2")
-    self.httpd = draw._Server(("127.0.0.1", 0), draw._make_handler(self.studio))
-    self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-    self.thread.start()
-    self.addCleanup(self.httpd.server_close)
-    self.addCleanup(self.httpd.shutdown)
+    self.studio, self.httpd = start_studio(self)
 
   def test_prompt_only_request_starts_generation_without_image(self) -> None:
     self.studio.start_job = MagicMock(return_value="draw123")
