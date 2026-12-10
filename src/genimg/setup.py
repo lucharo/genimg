@@ -188,11 +188,10 @@ def _detect_modes(provider: providers.Provider, cfg: dict[str, Any]):
 def _setup_provider(provider: providers.Provider, cfg: dict[str, Any]) -> bool:
   """Offer the provider's auth modes; save a validated table under the provider's configured
   profile name (see _detect_modes). Returns True when a profile was saved."""
-  profiles = cfg.setdefault("profiles", {})
   console.print(f"\n[bold cyan]{provider.label}[/bold cyan]")
   name, candidates, detected, existing = _detect_modes(provider, cfg)
 
-  if len(candidates) == 1 and not candidates[0].env_vars and not candidates[0].secret:
+  if len(candidates) == 1 and not candidates[0].env_vars and not candidates[0].secret and not candidates[0].settings_spec:
     # Login-style providers (Codex): nothing to fetch, just opt in.
     p = candidates[0]
     if not detected[p.mode]:
@@ -203,7 +202,7 @@ def _setup_provider(provider: providers.Provider, cfg: dict[str, Any]) -> bool:
     if not use:
       _forget_provider(provider.name, name, cfg)
       return False
-    profiles[name] = {"provider": provider.name, "auth": p.mode}
+    cfg.setdefault("profiles", {})[name] = {"provider": provider.name, "auth": p.mode}
     return True
 
   pick = questionary.select(
@@ -221,7 +220,7 @@ def _setup_provider(provider: providers.Provider, cfg: dict[str, Any]) -> bool:
     if chosen.secret is not None:
       if not _fetch_secret(chosen.secret):
         return False
-    else:
+    elif not chosen.settings_spec:
       console.print(f"[yellow]{chosen.label}: {chosen.detail()} — then re-run `genimg setup`.[/yellow]")
       return False
 
@@ -246,7 +245,7 @@ def _setup_provider(provider: providers.Provider, cfg: dict[str, Any]) -> bool:
 
   if not _run_validation(provider.label, chosen.validate):
     return False
-  profiles[name] = {"provider": provider.name, "auth": chosen.mode, **chosen.settings}
+  cfg.setdefault("profiles", {})[name] = {"provider": provider.name, "auth": chosen.mode, **chosen.settings}
   return True
 
 
@@ -257,10 +256,11 @@ def _setup_provider_unattended(provider: providers.Provider, cfg: dict[str, Any]
   ordered = sorted(candidates, key=lambda p: not (existing and existing.get("auth") == p.mode))
   found = [p for p in ordered if detected[p.mode]]
   if not found:
-    login_style = len(candidates) == 1 and not candidates[0].env_vars  # Codex: its hint says how
+    login_style = len(candidates) == 1 and not candidates[0].env_vars and not candidates[0].settings_spec
     if login_style:
       _forget_provider(provider.name, name, cfg)  # as the wizard does for a logged-out Codex
-    why = candidates[0].detail() if login_style else "`genimg auth --modes` lists the env vars"
+    why = (candidates[0].detail() if login_style or not candidates[0].env_vars
+           else "`genimg auth --modes` lists the env vars")
     return False, f"skipped: no credentials detected ({why})"
   failures = []
   for chosen in found:

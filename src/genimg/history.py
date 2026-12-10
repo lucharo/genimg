@@ -65,3 +65,18 @@ def total_spent() -> tuple[float, int]:
     except (json.JSONDecodeError, OSError, ValueError):
       continue
   return total, count
+
+
+def count_billing(label: str) -> int:
+  """Count recorded generations whose billing label matches `label` (e.g. 'self-hosted')."""
+  if not metadata.META_DIR.exists():
+    return 0
+  count = 0
+  for f in metadata.META_DIR.glob("*.json"):
+    try:
+      data = json.loads(f.read_text())
+      if cost.billing_label(data) == label:
+        count += 1
+    except (json.JSONDecodeError, OSError, ValueError):
+      continue
+  return count

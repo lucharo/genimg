@@ -153,7 +153,7 @@ def avoid_input_collision(candidate: Path, reserved: set[Path]) -> Path:
 
 class ProbeResult(BaseModel):
   model: str
-  status: Literal["listed", "ready", "missing", "working", "404", "403", "auth", "error"]
+  status: Literal["listed", "ready", "missing", "working", "404", "403", "auth", "unreachable", "error"]
   detail: str = ""
 
 

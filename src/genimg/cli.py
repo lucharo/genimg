@@ -406,15 +406,19 @@ def _run(
   est_cost = cost.estimate(provider=spec.provider, model_id=spec.model_id, n=n,
                            quality=effective_q, resolution=est_res, aspect_ratio=aspect_ratio)
   auth_mode_str = auth_info.mode + (f"@{auth_info.profile}" if auth_info.profile else "")
-  cost_label = (f"{provider.label} (usage limits apply)" if provider.billing == "subscription"
-                else f"{cost.format_usd(est_cost)} (estimate)")
+  if provider.billing == "subscription":
+    cost_label = f"{provider.label} (usage limits apply)"
+  elif provider.billing == "self-hosted":
+    cost_label = f"{provider.label} (no API cost)"
+  else:
+    cost_label = f"{cost.format_usd(est_cost)} (estimate)"
   default_marker = "" if model_was_explicit else " [dim](default)[/dim]"
 
   ui.print(
     f"[cyan]genimg[/cyan] [magenta]{spec.provider}/{auth_mode_str}[/magenta] "
     f"{alias}{default_marker} → [bold]{spec.model_id}[/bold]"
   )
-  if not registered:
+  if not registered and not provider.dynamic_models:
     did_you_mean = f" (did you mean {suggestion}?)" if suggestion else ""
     note.print(f"  [dim]note[/dim]     {_rich_escape(resolved)} is not in genimg's registry; sent as-is{did_you_mean}",
                soft_wrap=True)
@@ -443,7 +447,7 @@ def _run(
       f"  [dim]{row_label:<7}[/dim]  #{i + 1} {_rich_escape(_short_path(ref))}",
       soft_wrap=True,
     )
-  size_note = f" → {resolved_size}" if resolved_size else ""
+  size_note = f" → {resolved_size}" if resolved_size and resolved_size != resolution else ""
   ui.print(f"  [dim]params[/dim]   {' '.join(params)}{size_note}")
   ui.print(f"  [dim]cost[/dim]     {cost_label}  [dim]id={gen_id}[/dim]")
   if provider.runtime_selects_model:
@@ -488,7 +492,7 @@ def _run(
         "thinking": thinking_level, "thoughts": thoughts, "size": resolved_size,
         "region": plan_region, "project": plan_project,
         "billing": provider.billing,
-        "estimated_cost_usd": None if provider.billing == "subscription" else est_cost,
+        "estimated_cost_usd": None if provider.billing != "api" else est_cost,
         "outputs": [_abs(p) for p in planned_paths],
         "grid": _abs(planned_grid) if planned_grid else None,
       })
@@ -569,11 +573,14 @@ def _run(
       name=name, model_text=result.text, include_thoughts=thoughts,
     )
     meta_path = metadata.save(meta, gen_id)
-    ui.print(f"  [cyan]grid[/cyan] {written_grid} [dim]({cost.format_recorded(meta)})[/dim]", soft_wrap=True)
+    grid_cost = ("self-hosted server, no API cost" if provider.billing == "self-hosted"
+                 else "subscription" if provider.billing == "subscription"
+                 else cost.format_recorded(meta))
+    ui.print(f"  [cyan]grid[/cyan] {written_grid} [dim]({grid_cost})[/dim]", soft_wrap=True)
   elif grid and n > 1 and len(result.paths) == 1:
     note.print("[dim]--grid skipped: only one image came back[/dim]")
 
-  if provider.billing != "subscription":
+  if provider.billing == "api":
     # After the call, the cost comes from the usage the API reported; the estimate stays only
     # when a response reported none (or a token kind genimg has no published rate for).
     cost_label = cost.format_recorded(meta)
@@ -589,8 +596,8 @@ def _run(
       "id": gen_id, "paths": [_abs(p) for p in result.paths],
       "grid": _abs(written_grid) if written_grid else None, "metadata": _abs(meta_path),
       "billing": cost.billing_label(meta),
-      "cost_usd": None if provider.billing == "subscription" else recorded_usd,
-      "cost_is_estimate": None if provider.billing == "subscription" else recorded_is_estimate,
+      "cost_usd": None if provider.billing != "api" else recorded_usd,
+      "cost_is_estimate": None if provider.billing != "api" else recorded_is_estimate,
       "errors": list(result.errors),
     })
 
@@ -600,8 +607,12 @@ def _run(
 
 def _print_provenance(meta: dict, out: Console) -> None:
   out.print(f"  reported generator: {provenance.describe(meta.get('outputs', []))} (C2PA, unverified)", markup=False)
-  out.print(f"  billing: {cost.billing_label(meta)}; theoretical API equivalent: "
-                f"{cost.format_equivalent(meta.get('api_equivalent_cost'))} (rough output-only estimate)", markup=False)
+  billing = cost.billing_label(meta)
+  if billing == "self-hosted":
+    out.print("  billing: self-hosted (no API cost)", markup=False)
+  else:
+    out.print(f"  billing: {billing}; theoretical API equivalent: "
+              f"{cost.format_equivalent(meta.get('api_equivalent_cost'))} (rough output-only estimate)", markup=False)
 
 
 # ────────────────────── models sub-typer ──────────────────────
@@ -647,11 +658,18 @@ def _list_models(refresh: bool, show_aliases: bool, json_out: bool = False) -> N
       console.print("[dim]" + " | ".join(f"{name}: {_auth_summary(i)}" for name, i in auth_resolve.all_info().items()) + "[/dim]")
       console.print("[dim]loading cache (--refresh to re-probe)...[/dim]")
   probes, age = discovery.get_or_probe(refresh=refresh, cached=cached)
+  dynamic_rows = discovery.discover_dynamic_models()
 
   if json_out:
     current_default = config.get_default_model()
-    _echo_json([_model_json(alias, spec, probes.get(alias), alias == current_default)
-                for alias, spec in registry.all_canonical().items()])
+    payload = [_model_json(alias, spec, probes.get(alias), alias == current_default)
+               for alias, spec in registry.all_canonical().items()]
+    for alias, spec, probe, prof_name in dynamic_rows:
+      row = _model_json(alias, spec, probe, alias == current_default)
+      if prof_name:
+        row["profile"] = prof_name
+      payload.append(row)
+    _echo_json(payload)
     return
 
   current_default = config.get_default_model()
@@ -675,12 +693,24 @@ def _list_models(refresh: bool, show_aliases: bool, json_out: bool = False) -> N
       row.append(", ".join(registry.aliases_for(alias)))
     table.add_row(*row)
 
+  for alias, spec, p, prof_name in dynamic_rows:
+    marker = "[bold green]★[/bold green]" if alias == current_default else " "
+    prov_cell = f"{spec.provider} ({prof_name})" if prof_name else spec.provider
+    row = [marker, alias, spec.model_id, prov_cell, spec.region or "-", _color_status(p.status)]
+    if show_aliases:
+      row.append("")
+    table.add_row(*row)
+
   console.print(table)
   # Why rows failed, once per provider and reason (a provider's rows share one list call).
   reasons = dict.fromkeys(
     (spec.provider, p.detail) for alias, spec in registry.all_canonical().items()
     if (p := probes.get(alias)) and p.detail and p.status not in ("listed", "ready", "missing")
   )
+  for _, spec, p, prof_name in dynamic_rows:
+    if p.detail and p.status not in ("listed", "ready", "missing"):
+      label = f"{spec.provider} ({prof_name})" if prof_name else spec.provider
+      reasons[(label, p.detail)] = None
   for provider_name, detail in reasons:
     console.print(f"  [yellow]{provider_name}[/yellow] · {_rich_escape(detail)}", soft_wrap=True)
   console.print("[dim]★ = current default. Change with `genimg models set-default <alias>`.[/dim]")
@@ -733,7 +763,7 @@ def models_set_default(
     canonical, spec = registry.resolve(alias)
   except ValueError as e:
     _die(_rich_escape(str(e)))
-  if not registry.is_registered(alias) and not force:
+  if not registry.is_registered(alias) and not providers.get(spec.provider).dynamic_models and not force:
     close = registry.suggest(alias)
     _die(f"{_rich_escape(alias)} is not in genimg's registry"
          + (f" (did you mean {close}?)" if close else "")
@@ -806,11 +836,11 @@ def auth_cmd(
           for p in providers.all_providers()]
 
   if json_out:
-    # A runtime-selected provider (Codex) has no model list to count: its readiness is `ok`.
+    # A runtime-selected (Codex) or dynamic (server) provider has no static model list to count.
     _echo_json({p.name: {**info.as_dict(), "runtime_selected": p.runtime_selects_model,
-                         "models_listed": None if p.runtime_selects_model
+                         "models_listed": None if (p.runtime_selects_model or p.dynamic_models)
                          else sum(1 for s in cohort if _status_counts_as_available(s)),
-                         "models_total": None if p.runtime_selects_model else len(cohort)}
+                         "models_total": None if (p.runtime_selects_model or p.dynamic_models) else len(cohort)}
                 for p, info, cohort in rows})
     return
 
@@ -828,9 +858,11 @@ def auth_cmd(
     summary = f"{ok_probes}/{len(cohort)} listed" if cohort else "[yellow]no cache[/yellow]"
     if p.runtime_selects_model:
       summary = "runtime-selected"
+    elif p.dynamic_models:
+      summary = "server-defined"
     cred_cell = f"[green]✓[/green] {info.credential}" if info.credential != "-" else "[red]✗ unset[/red]"
     endpoint_cell = (info.endpoint if info.endpoint != "-"
-                     else "[red]✗ not set[/red]" if info.mode == "azure" else "-")
+                     else "[red]✗ not set[/red]" if info.mode in ("azure", "server") else "-")
     ready_cell = "[green]✓[/green]" if info.ok else "[red]✗[/red]"
     table.add_row(p.name, info.mode, info.source, endpoint_cell, cred_cell, ready_cell, summary)
 
@@ -855,7 +887,8 @@ def auth_cmd(
         status = _color_status(r.status)
       except RuntimeError as e:
         status = f"[red]{_rich_escape(str(e))}[/red]"
-      note = " (login only)" if p.runtime_selects_model else ""
+      note = (" (login only)" if p.runtime_selects_model
+              else " (/v1/models)" if p.dynamic_models else "")
       console.print(f"  {p.name} → {model_id:<24} {status}{note}")
 
 
@@ -937,9 +970,14 @@ def _show_history(limit: int, summary: bool, json_out: bool = False, full: bool 
       import json as _json
       typer.echo(_json.dumps({"total_usd": round(total, 4), "generations": count}))
       return
-    console.print(f"[bold green]${total:.4f}[/bold green] across {count} generation(s)")
+    self_hosted = history.count_billing("self-hosted")
+    if count == 0 and self_hosted:
+      console.print(f"[bold]no API spend[/bold] ({self_hosted} self-hosted server generation(s), no API cost)")
+    else:
+      extra = f" [dim](+{self_hosted} self-hosted server, no API cost)[/dim]" if self_hosted else ""
+      console.print(f"[bold green]${total:.4f}[/bold green] across {count} generation(s){extra}")
     console.print("[dim]API costs only, priced from the usage each response reported (else the pre-call estimate); "
-                  "subscription usage and unknown costs are excluded.[/dim]")
+                  "subscription, self-hosted server and unknown costs are excluded.[/dim]")
     if count:
       console.print(f"[dim]avg ${total/count:.4f}/gen  •  reads ~/.genimg/metadata/*.json[/dim]")
     return
@@ -976,14 +1014,20 @@ def _show_history(limit: int, summary: bool, json_out: bool = False, full: bool 
     requested = int(e.get("n", len(paths) or 1))
     delivered = len(paths)
     image_count = str(delivered) if delivered == requested else f"{delivered}/{requested}"
+    billing = cost.billing_label(e)
+    if billing == "subscription":
+      cost_cell = "subscription\nAPI equiv. " + cost.format_equivalent(e.get("api_equivalent_cost"))
+    elif billing == "self-hosted":
+      cost_cell = "self-hosted\nno API cost"
+    else:
+      cost_cell = cost.format_recorded(e) + "\nAPI"
     table.add_row(
       e.get("time", "")[:19].replace("T", " "),
       _rich_escape(e.get("name") or "-"),
       model,
       _rich_escape(prompt_short),
       image_count,
-      "subscription\nAPI equiv. " + cost.format_equivalent(e.get("api_equivalent_cost"))
-      if cost.billing_label(e) == "subscription" else cost.format_recorded(e) + "\nAPI",
+      cost_cell,
       _rich_escape(out_short),
     )
   _keep_paths_whole_if_they_fit(table)
@@ -1542,7 +1586,7 @@ def _validate_provider_flags(
       _die(f"{model_id} does not support custom WIDTHxHEIGHT resolution. Use -m gdm:nb3.")
     if aspect_ratio is not None:
       _die("--aspect-ratio cannot be combined with custom WIDTHxHEIGHT --resolution; drop -a.")
-    err = providers.base.custom_size_error(*custom_size)
+    err = caps.check_custom_size(*custom_size)
     if err:
       _die(err)
   elif caps.sizes:
@@ -1647,6 +1691,7 @@ def _color_status(s: str) -> str:
     "404": "[yellow]404[/yellow]",
     "403": "[red]403[/red]",
     "auth": "[red]auth[/red]",
+    "unreachable": "[red]unreachable[/red]",
     "error": "[red]error[/red]",
   }.get(s, s)
 
