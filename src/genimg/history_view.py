@@ -183,21 +183,36 @@ class HelpScreen(ModalScreen[None]):
     )
 
 
+def _output_paths(entry: dict) -> list[Path]:
+  paths: list[Path] = []
+  for out in entry.get("outputs") or []:
+    if isinstance(out, str):
+      paths.append(Path(out))
+    elif isinstance(out, dict) and isinstance(out.get("path"), str):
+      paths.append(Path(out["path"]))
+  return paths
+
+
 def _preview_source(item: HistoryImage) -> Path | None:
-  """Return a raster path suitable for Pillow/protocol preview, falling back to companion PNGs for SVG."""
+  """Return a raster path suitable for Pillow/protocol preview, falling back to recorded raster previews for SVG."""
   if not item.path.exists():
     return None
   if item.path.suffix.lower() != ".svg":
     return item.path
-  outputs = [Path(p) for p in (item.generation.get("outputs") or []) if isinstance(p, str)]
+  outputs = _output_paths(item.generation)
   raster_siblings = [p for p in outputs if p.suffix.lower() != ".svg" and p.exists()]
-  preferred = [p for p in raster_siblings if "_preview" in p.stem]
-  if preferred:
-    return preferred[0]
   if raster_siblings:
-    return raster_siblings[0]
-  companion = item.path.with_name(f"{item.path.stem}_preview.png")
-  return companion if companion.exists() else None
+    # Match the selected variant stem (stripping trailing _layerN) first, then any recorded _preview*.
+    base_stem = item.path.stem.split("_layer", 1)[0]
+    for pred in (
+      lambda p: "_preview" in p.stem and p.stem.startswith(base_stem),
+      lambda p: "_preview" in p.stem,
+      lambda p: True,
+    ):
+      matches = [p for p in raster_siblings if pred(p)]
+      if matches:
+        return matches[0]
+  return None
 
 
 class HistoryViewApp(App[None]):

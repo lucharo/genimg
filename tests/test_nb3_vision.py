@@ -484,18 +484,41 @@ class GeminiVisionModesTests(unittest.TestCase):
   def test_history_view_handles_svg_outputs_without_crashing(self) -> None:
     from genimg import history_view
 
+    spec = ModelSpec("google", "gemini-nano-banana-3", region="global", quality_rank=11)
     svg_path = self.tmp / "diagram.svg"
     svg_path.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
     preview_path = _make_png(self.tmp / "diagram_preview.png", (32, 32))
 
-    # Case 1: SVG with companion PNG preview -> resolves to companion PNG
-    entry_with_preview = {
-      "id": "gen-svg-1",
-      "time": "2026-12-09T12:00:00Z",
-      "outputs": [str(svg_path), str(preview_path)],
-    }
+    # Case 1: SVG + companion PNG preview built through real metadata.build() (dict outputs)
+    entry_with_preview = metadata.build(
+      gen_id="gen-svg-1",
+      prompt="diagram",
+      alias="gdm:nb3",
+      spec=spec,
+      paths=[svg_path, preview_path],
+      n=1,
+      cost_usd=0.04,
+      task="svg_layering",
+    )
     items = history_view.flatten_entries([entry_with_preview])
-    self.assertEqual(history_view._preview_source(items[0]), preview_path)
+    self.assertEqual(history_view._preview_source(items[0]), preview_path.resolve())
+
+    # Case 1b: Collision-renamed preview (diagram_preview_out1.png) with layered SVG (diagram_layer0.svg)
+    layer_svg = self.tmp / "diagram_layer0.svg"
+    layer_svg.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    renamed_preview = _make_png(self.tmp / "diagram_preview_out1.png", (32, 32))
+    entry_renamed = metadata.build(
+      gen_id="gen-svg-1b",
+      prompt="diagram",
+      alias="gdm:nb3",
+      spec=spec,
+      paths=[layer_svg, renamed_preview],
+      n=1,
+      cost_usd=0.04,
+      task="svg_layering",
+    )
+    renamed_items = history_view.flatten_entries([entry_renamed])
+    self.assertEqual(history_view._preview_source(renamed_items[0]), renamed_preview.resolve())
 
     # Case 2: Standalone SVG without any raster preview -> returns None instead of passing SVG to Pillow
     svg_only = self.tmp / "vector_only.svg"
