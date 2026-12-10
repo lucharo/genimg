@@ -45,8 +45,12 @@ MAX_RETRIES = 0
 
 
 def _validate_url(url: str) -> str | None:
-  parsed = urlparse(url)
-  if parsed.scheme not in ("http", "https") or not parsed.netloc:
+  try:
+    parsed = urlparse(url)
+    netloc = parsed.netloc
+  except ValueError:
+    return f"invalid server {SETTING_URL} {url!r}: expected an http:// or https:// URL (e.g. http://gpu-box:1234/v1)."
+  if parsed.scheme not in ("http", "https") or not netloc:
     return f"invalid server {SETTING_URL} {url!r}: expected an http:// or https:// URL (e.g. http://gpu-box:1234/v1)."
   return None
 

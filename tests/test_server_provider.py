@@ -15,12 +15,14 @@ import base64
 import io
 import json
 import socket
+import struct
 import threading
 import time
 from dataclasses import dataclass, field
 from email.parser import BytesParser
 from email.policy import default as email_default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -29,7 +31,9 @@ import pytest
 from PIL import Image
 from typer.testing import CliRunner
 
-from genimg import cli, config, discovery, history, metadata, registry
+from genimg import cli, config, discovery, history, metadata, registry, setup
+from genimg.auth import codex as auth_codex
+from genimg.auth import google as auth_google
 from genimg.auth import openai as auth_openai
 from genimg.auth import server as auth_server
 from genimg.history_view import HistoryImage, HistoryViewApp
@@ -78,10 +82,11 @@ class StandInSDServer:
   """Threaded local HTTP server mimicking sd-server's OpenAI-compatible endpoints."""
 
   def __init__(self, *, models: list[str] | None = None, required_token: str | None = None,
-               force_error: tuple[int, Any] | None = None) -> None:
+               force_error: tuple[int, Any] | None = None, response_mode: str = "b64_json") -> None:
     self.models = ["sd-cpp-local"] if models is None else list(models)
     self.required_token = required_token
     self.force_error = force_error
+    self.response_mode = response_mode
     self.requests: list[RecordedRequest] = []
     self._lock = threading.Lock()
     self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._make_handler())
@@ -104,6 +109,11 @@ class StandInSDServer:
         self.end_headers()
         self.wfile.write(encoded)
 
+      def _image_item(self) -> dict[str, str]:
+        if outer.response_mode == "url":
+          return {"url": f"http://127.0.0.1:{outer.port}/files/generated.png"}
+        return {"b64_json": _TINY_PNG_B64}
+
       def _check_auth(self) -> bool:
         if not outer.required_token:
           return True
@@ -125,6 +135,13 @@ class StandInSDServer:
           return
         if self.path == "/v1/models":
           self._send_json(200, {"data": [{"id": mid, "object": "model"} for mid in outer.models]})
+          return
+        if self.path == "/files/generated.png":
+          self.send_response(200)
+          self.send_header("Content-Type", "image/png")
+          self.send_header("Content-Length", str(len(_TINY_PNG)))
+          self.end_headers()
+          self.wfile.write(_TINY_PNG)
           return
         self._send_json(404, {"error": f"not found: {self.path}"})
 
@@ -153,7 +170,7 @@ class StandInSDServer:
             return
           self._send_json(200, {
             "created": int(time.time()),
-            "data": [{"b64_json": _TINY_PNG_B64}],
+            "data": [self._image_item()],
             "generation_info": "steps=12 cfg=1.0 seed=7",
           })
           return
@@ -167,7 +184,7 @@ class StandInSDServer:
             return
           self._send_json(200, {
             "created": int(time.time()),
-            "data": [{"b64_json": _TINY_PNG_B64}],
+            "data": [self._image_item()],
             "generation_info": "steps=12 cfg=1.0 edit=true",
           })
           return
@@ -185,10 +202,38 @@ class StandInSDServer:
     self._thread.join(timeout=5)
 
 
-def _unused_port() -> int:
-  with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-    s.bind(("127.0.0.1", 0))
-    return s.getsockname()[1]
+class _RefusingServer:
+  """Hold an ephemeral loopback port open while immediately resetting every TCP connection,
+  so no other process or test server can claim the port during an unreachable-server test."""
+
+  def __init__(self) -> None:
+    self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    self._sock.bind(("127.0.0.1", 0))
+    self._sock.listen(4)
+    self.port = self._sock.getsockname()[1]
+    self.base_url = f"http://127.0.0.1:{self.port}/v1"
+    self._stop = threading.Event()
+    self._thread = threading.Thread(target=self._serve, daemon=True)
+
+  def _serve(self) -> None:
+    while not self._stop.is_set():
+      try:
+        conn, _ = self._sock.accept()
+      except OSError:
+        break
+      try:
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+      finally:
+        conn.close()
+
+  def __enter__(self) -> _RefusingServer:
+    self._thread.start()
+    return self
+
+  def __exit__(self, *exc: Any) -> None:
+    self._stop.set()
+    self._sock.close()
+    self._thread.join(timeout=5)
 
 
 @pytest.fixture
@@ -316,10 +361,9 @@ def test_missing_configured_key_env_fails_dry_run_with_hint(isolated_genimg, mon
 
 
 def test_models_listing_shows_live_server_models_and_unreachable_profiles(isolated_genimg):
-  dead_port = _unused_port()
-  with StandInSDServer(models=["sd-cpp-local", "flux-dev"]) as srv:
+  with StandInSDServer(models=["sd-cpp-local", "flux-dev"]) as srv, _RefusingServer() as offline:
     _write_server_profile(srv.base_url, name="gpu")
-    _write_server_profile(f"http://127.0.0.1:{dead_port}/v1", name="offline")
+    _write_server_profile(offline.base_url, name="offline")
 
     static_probes = {a: ProbeResult(model=s.model_id, status="listed")
                      for a, s in registry.all_canonical().items()}
@@ -340,20 +384,100 @@ def test_models_listing_shows_live_server_models_and_unreachable_profiles(isolat
   assert [(r["alias"], r["model_id"], r["profile"], r["status"], r["billing"]) for r in server_rows] == [
     ("server:sd-cpp-local", "sd-cpp-local", "gpu", "listed", "self-hosted"),
     ("server:flux-dev", "flux-dev", "gpu", "listed", "self-hosted"),
-    ("server:*", f"http://127.0.0.1:{dead_port}/v1", "offline", "unreachable", "self-hosted"),
+    ("server:*", offline.base_url, "offline", "unreachable", "self-hosted"),
   ]
   assert any(r.method == "GET" and r.path == "/v1/models" for r in srv.requests)
 
 
 def test_generation_against_server_not_listening_fails_cleanly(isolated_genimg):
-  dead_port = _unused_port()
-  _write_server_profile(f"http://127.0.0.1:{dead_port}/v1")
-  out = isolated_genimg / "fail.png"
-  result = CliRunner().invoke(cli._app, ["a cat", "-m", "server:sd-cpp-local", "-o", str(out)])
+  with _RefusingServer() as offline:
+    _write_server_profile(offline.base_url)
+    out = isolated_genimg / "fail.png"
+    result = CliRunner().invoke(cli._app, ["a cat", "-m", "server:sd-cpp-local", "-o", str(out)])
 
   assert result.exit_code == 2, result.output
   assert "Could not reach self-hosted server" in result.output
   assert not out.exists()
+
+
+def test_server_url_image_response_downloads_png_with_same_origin_auth(isolated_genimg, monkeypatch):
+  monkeypatch.setenv("GPU_SERVER_KEY", "url-secret")
+  with StandInSDServer(required_token="url-secret", response_mode="url") as srv:
+    _write_server_profile(srv.base_url, key_env="GPU_SERVER_KEY")
+    out = isolated_genimg / "from-url.png"
+    result = CliRunner().invoke(cli._app, ["a dog", "-m", "server:sd-cpp-local", "-o", str(out)])
+
+  assert result.exit_code == 0, result.output
+  assert out.exists()
+  with Image.open(out) as img:
+    assert img.size == (32, 32)
+  assert [(r.method, r.path) for r in srv.requests] == [
+    ("POST", "/v1/images/generations"),
+    ("GET", "/files/generated.png"),
+  ]
+  assert srv.requests[1].headers.get("authorization") == "Bearer url-secret"
+
+
+def test_malformed_bracketed_url_does_not_crash_auth_or_models(isolated_genimg):
+  _write_server_profile("http://[::1:1234/v1", name="broken")
+  prof = auth_server.ServerAuth({auth_server.SETTING_URL: "http://[::1:1234/v1"},
+                                name="broken", source="profile:broken")
+  assert prof.detect() is False
+  assert prof.info().ok is False
+  assert "invalid server url" in prof.info().hint
+
+  auth_res = CliRunner().invoke(cli._app, ["auth"])
+  assert auth_res.exit_code == 0, auth_res.output
+  assert "invalid server url" in auth_res.output
+
+  static_probes = {a: ProbeResult(model=s.model_id, status="listed")
+                   for a, s in registry.all_canonical().items()}
+  with patch.object(discovery, "get_or_probe", return_value=(static_probes, 0.0)):
+    models_res = CliRunner().invoke(cli._app, ["models", "--json"])
+  assert models_res.exit_code == 0, models_res.output
+  server_rows = [r for r in json.loads(models_res.stdout) if r["provider"] == "server"]
+  assert len(server_rows) == 1
+  assert server_rows[0]["status"] == "unreachable"
+  assert "invalid server url" in server_rows[0]["detail"]
+
+
+def test_interactive_setup_offers_discovered_server_models_and_server_test_hint(isolated_genimg, monkeypatch):
+  monkeypatch.setattr(setup, "_interactive", lambda: True)
+  monkeypatch.setattr(auth_google, "adc_token_present", lambda: False)
+  monkeypatch.setattr(auth_codex, "login_status", lambda: (False, "log in"))
+  with StandInSDServer(models=["sd-cpp-local"]) as srv:
+    select_prompts: list[tuple[str, list[Any]]] = []
+
+    def fake_select(prompt, choices):
+      select_prompts.append((prompt, choices))
+      if "Self-hosted server" in prompt:
+        return SimpleNamespace(ask=lambda: "server")
+      if "Default model" in prompt:
+        return SimpleNamespace(ask=lambda: "\0skip")  # skip default to verify closing hint
+      return SimpleNamespace(ask=lambda: "skip")
+
+    text_answers = iter([srv.base_url, "", "600"])
+    monkeypatch.setattr(setup.questionary, "select", fake_select)
+    monkeypatch.setattr(setup.questionary, "text", lambda prompt, default="": SimpleNamespace(ask=lambda: next(text_answers)))
+
+    res = CliRunner().invoke(cli._app, ["setup"])
+
+  assert res.exit_code == 0, res.output
+  saved = config.load()
+  assert saved == {
+    "profiles": {
+      "server": {
+        "provider": "server",
+        "auth": "server",
+        "url": srv.base_url,
+        "timeout_seconds": 600,
+      }
+    }
+  }
+  default_choices = [c.value for prompt, choices in select_prompts if "Default model" in prompt for c in choices]
+  assert "server:sd-cpp-local" in default_choices
+  assert "-m server:sd-cpp-local" in res.output
+  assert "-m oai:gi2" not in res.output
 
 
 def test_sd_server_400_error_surfaces_reason_from_body(isolated_genimg):

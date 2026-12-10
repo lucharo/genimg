@@ -7,11 +7,14 @@ to multiples of 16 within sd-server's supported bounds (256..8192 per side, <= 4
 from __future__ import annotations
 
 import base64
+import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
+import httpx
 from openai import (
   APIConnectionError,
   APIStatusError,
@@ -210,6 +213,9 @@ class ServerImageGen(IImageGen):
     except APIStatusError as e:
       raise RuntimeError(f"Self-hosted server error {e.status_code}: {api_error_detail(e)}") from e
     except APITimeoutError as e:
+      if isinstance(e.__cause__, httpx.ConnectTimeout):
+        where = f" ({endpoint})" if endpoint else ""
+        raise RuntimeError(f"Could not reach self-hosted server{where}: connection timed out.") from e
       raise RuntimeError(
         f"Self-hosted server sent no image within {timeout_s:.0f}s (no automatic retry). "
         f"Raise `{SETTING_TIMEOUT}` in your profile if the server needs longer."
@@ -218,15 +224,60 @@ class ServerImageGen(IImageGen):
       where = f" ({endpoint})" if endpoint else ""
       raise RuntimeError(f"Could not reach self-hosted server{where}: {str(e)[:200]}") from e
 
+  def _fetch_image_url(self, img_url: str, profile: ServerAuth | None) -> bytes:
+    """Download an image returned by URL from an OpenAI-compatible server."""
+    try:
+      parsed = urlparse(img_url)
+      target_origin = (parsed.scheme, parsed.netloc)
+    except ValueError as e:
+      raise RuntimeError(f"Self-hosted server returned an invalid image URL: {img_url!r}.") from e
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+      raise RuntimeError(f"Self-hosted server returned an unsupported image URL: {img_url!r}.")
+
+    headers: dict[str, str] = {}
+    timeout_s = auth_server.DEFAULT_TIMEOUT_SECONDS
+    if isinstance(profile, ServerAuth):
+      timeout_s = profile.timeout_seconds()
+      base_url = profile.url()
+      key_var = profile.key_env()
+      if base_url and key_var:
+        base_parsed = urlparse(base_url)
+        token = os.getenv(key_var)
+        # Forward the server key only to the same origin, never to third-party hosts.
+        if token and (base_parsed.scheme, base_parsed.netloc) == target_origin:
+          headers["Authorization"] = f"Bearer {token}"
+
+    timeout = httpx.Timeout(timeout_s, connect=min(auth_server.CONNECT_TIMEOUT_SECONDS, timeout_s))
+    try:
+      # Avoid leaking auth headers across cross-origin redirects when sending a Bearer token.
+      resp = httpx.get(img_url, headers=headers, timeout=timeout, follow_redirects=not headers)
+      resp.raise_for_status()
+    except httpx.HTTPStatusError as e:
+      raise RuntimeError(
+        f"Self-hosted server image download failed ({e.response.status_code}): {img_url}"
+      ) from e
+    except httpx.HTTPError as e:
+      raise RuntimeError(f"Could not download image from self-hosted server ({img_url}): {str(e)[:200]}") from e
+    if not resp.content:
+      raise RuntimeError(f"Self-hosted server returned an empty image body from {img_url}.")
+    return resp.content
+
   def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
     out = self.safe_output_path(req, i)
     resp = self._request(req)
     data = getattr(resp, "data", None) or []
-    b64 = getattr(data[0], "b64_json", None) if data else None
-    if not b64:
-      raise RuntimeError("Self-hosted server returned no image data (missing b64_json).")
+    item = data[0] if data else None
+    b64 = getattr(item, "b64_json", None) if item is not None else None
+    img_url = getattr(item, "url", None) if item is not None else None
+    if b64:
+      raw = base64.b64decode(b64)
+    elif isinstance(img_url, str) and img_url.strip():
+      profile = self._resolve_profile()
+      raw = self._fetch_image_url(img_url.strip(), profile if isinstance(profile, ServerAuth) else None)
+    else:
+      raise RuntimeError("Self-hosted server returned no image data (missing b64_json and url).")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(base64.b64decode(b64))
+    out.write_bytes(raw)
     return out, usage_from(resp)
 
   def probe(self, model: str, region: str | None = None) -> ProbeResult:

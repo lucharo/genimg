@@ -22,7 +22,7 @@ import questionary
 from rich.console import Console
 from rich.markup import escape
 
-from . import config, providers, registry
+from . import config, discovery, providers, registry
 from .auth.base import AuthProfile, SecretSpec
 
 console = Console()
@@ -236,7 +236,14 @@ def _setup_provider(provider: providers.Provider, cfg: dict[str, Any]) -> bool:
       raise KeyboardInterrupt
     value = value.strip()
     if value:
-      chosen.settings[setting.key] = value
+      if setting.key == "timeout_seconds":
+        try:
+          num = float(value)
+          chosen.settings[setting.key] = int(num) if num.is_integer() else num
+        except ValueError:
+          chosen.settings[setting.key] = value
+      else:
+        chosen.settings[setting.key] = value
     elif setting.required:
       console.print(f"[red]{setting.key} is required for {chosen.label}.[/red]")
       return False
@@ -303,7 +310,8 @@ def _setup_default_model(cfg: dict[str, Any]) -> None:
   """Offer to set a default model so `genimg PROMPT` works without -m (ADR 0001).
 
   There is no hardcoded default; the user picks from the models their configured
-  profiles cover, or skips and passes -m each run.
+  profiles cover (including live models from configured self-hosted servers), or skips
+  and passes -m each run.
   """
   configured = {t.get("provider") for t in (cfg.get("profiles") or {}).values() if isinstance(t, dict)}
   models = [
@@ -314,6 +322,11 @@ def _setup_default_model(cfg: dict[str, Any]) -> None:
     )
     if spec.provider in configured
   ]
+  seen = {alias for alias, _ in models}
+  for alias, spec, probe, _ in discovery.discover_dynamic_models(cfg=cfg):
+    if spec.provider in configured and probe.status == "listed" and alias not in seen:
+      seen.add(alias)
+      models.append((alias, spec))
   if not models:
     return
   current = cfg.get("default_model")
@@ -417,8 +430,18 @@ def _print_saved(cfg: dict[str, Any]) -> None:
   if cfg.get("default_model"):
     console.print(f"  default model: {cfg['default_model']}")
   configured = [t["provider"] for t in cfg["profiles"].values()]
-  test_model = ("" if cfg.get("default_model")
-                else " -m codex:image" if configured == ["codex"]
-                else " -m gdm:nb2" if "google" in configured
-                else " -m oai:gi2")
+  if cfg.get("default_model"):
+    test_model = ""
+  elif "google" in configured:
+    test_model = " -m gdm:nb2"
+  elif "openai" in configured:
+    test_model = " -m oai:gi2"
+  elif "codex" in configured:
+    test_model = " -m codex:image"
+  elif "server" in configured:
+    listed = [alias for alias, _, probe, _ in discovery.discover_dynamic_models(cfg=cfg)
+              if probe.status == "listed"]
+    test_model = f" -m {listed[0]}" if listed else " -m server:sd-cpp-local"
+  else:
+    test_model = " -m oai:gi2"
   console.print(f"\n[dim]inspect: `genimg auth`  •  test: `genimg \"a robot\"{test_model} -o /tmp/r.png`[/dim]")
