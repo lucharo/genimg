@@ -230,10 +230,10 @@ def _run(
     help="Print only JSON on stdout: the plan with --dry-run, else the written paths. "
          "Errors, warnings and hints go to stderr.")] = False,
 ):
-  # With --json, stdout carries one JSON document: the human plan is not printed (the JSON holds
-  # it) and notes, warnings and the progress spinner go to stderr.
+  # stdout carries the plan and results; notes, warnings, failures and the progress spinner go to
+  # stderr. With --json, stdout is one JSON document instead, so the human plan is not printed.
   ui = Console(quiet=True) if json_out else console
-  note = err_console if json_out else console
+  note = err_console
   if not prompt.strip():
     err_console.print("[red]error:[/red] prompt is empty")
     raise typer.Exit(2)

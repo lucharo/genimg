@@ -207,8 +207,9 @@ genimg skills path [SKILL]
   of generating. `genimg -- WORD` generates it.
 - An empty prompt exits `2`.
 - A `2` alone does not prove a request reached the provider.
-- `--json` forms print only JSON on stdout, with absolute paths. Errors and warnings go to stderr.
-  Other output is for people and may shorten your home directory to `~`.
+- Errors, warnings and hints go to stderr; stdout carries the plan and results.
+- `--json` forms print only JSON on stdout, with absolute paths. Other output is for people and may
+  shorten your home directory to `~`.
 
 ## Files
 
