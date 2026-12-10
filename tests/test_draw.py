@@ -1285,6 +1285,22 @@ global.fetch = async (url, opts) => {
     self.assertTrue(data["blockedMaskWithoutBase"], data)
     self.assertTrue(data["allowedPlainTxt2Img"], data)
 
+  def test_every_vision_tip_key_has_preview_art(self) -> None:
+    # Every data-vtip key referenced on a button must exist in VISION_TIPS with inline SVG art,
+    # and no temporary A/B/C prototype switcher scaffolding may remain in PAGE.
+    import re
+    self.assertNotIn("setVariant", draw.PAGE)
+    self.assertNotIn("varswitch", draw.PAGE)
+    m = re.search(r"const VISION_TIPS\s*=\s*\{(.*?)\n  \};", draw.PAGE, re.S)
+    self.assertIsNotNone(m, "VISION_TIPS dictionary missing from draw.PAGE")
+    defined = set(re.findall(r"^\s{4}([a-z0-9]+):\s*\{", m.group(1), re.M))
+    expected = {"cutout", "layers", "svg", "upscale2k", "upscale4k", "mask", "export"}
+    self.assertEqual(defined, expected)
+    for key in expected:
+      entry = re.search(rf"^\s{{4}}{key}:\s*\{{(.*?)^\s{{4}}\}}", m.group(1), re.M | re.S)
+      self.assertIsNotNone(entry, f"missing VISION_TIPS.{key}")
+      self.assertIn("<svg", entry.group(1), f"VISION_TIPS.{key} missing SVG preview art")
+
 
 if __name__ == "__main__":
   unittest.main()

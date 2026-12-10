@@ -730,85 +730,156 @@ PAGE = r"""<!doctype html>
 <title>genimg draw studio</title>
 <style>
   html,body{margin:0;padding:0}
-  :root{--bg:#f2f2ef;--card:#fff;--panel:#f7f7f5;--border:#e0e0dc;--text:#1c1c1c;--sub:#6f6f6f;--control-sub:#686868;--faint:#9a9a9a;--btn:#f0f0ee;--btnb:#d0d0cb;--accent:#4CAF50;--shadow:0 6px 20px rgba(0,0,0,.08)}
-  @media (prefers-color-scheme:dark){:root{--bg:#1a1a1a;--card:#2a2a2a;--panel:#222;--border:#3a3a3a;--text:#fff;--sub:#888;--control-sub:#aaa;--faint:#555;--btn:#333;--btnb:#555;--shadow:0 8px 24px rgba(0,0,0,.35)}}
+  /* Sober architectural cool-neutral palette (zero warm cream/paper ground, zero neon glow). */
+  :root{
+    --bg:#f4f5f7;--card:#ffffff;--panel:#f7f8fa;--border:#e2e5eb;--text:#111318;--sub:#5c6370;--control-sub:#525965;--faint:#8b93a1;
+    --btn:#eef0f4;--btnb:#d5d9e2;--accent:#2563eb;--cta-bg:#14171f;--cta-fg:#ffffff;--cta-hover:#222736;
+    --shadow:0 1px 2px rgba(15,23,42,.05),0 6px 18px rgba(15,23,42,.05);
+    --pop-shadow:0 12px 32px rgba(15,23,42,.16),0 2px 6px rgba(15,23,42,.08);
+    --cv-bg:#ffffff;--cv-dot:rgba(15,23,42,.09);
+  }
+  :root[data-theme="dark"]{
+    --bg:#0e1014;--card:#161920;--panel:#12151b;--border:#252a34;--text:#f1f3f7;--sub:#9aa2b1;--control-sub:#a7afbe;--faint:#626a79;
+    --btn:#1f232c;--btnb:#323846;--accent:#60a5fa;--cta-bg:#f1f3f7;--cta-fg:#111318;--cta-hover:#dce1ea;
+    --shadow:0 1px 2px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.28);
+    --pop-shadow:0 14px 36px rgba(0,0,0,.55),0 2px 8px rgba(0,0,0,.4);
+    --cv-bg:#ffffff;--cv-dot:rgba(15,23,42,.09);
+  }
   *{box-sizing:border-box}
-  body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;height:100vh;overflow:hidden}
+  body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Avenir Next','Segoe UI',Roboto,sans-serif;height:100vh;overflow:hidden;-webkit-font-smoothing:antialiased;transition:background .18s ease,color .18s ease}
   #app{display:flex;flex-direction:column;height:100vh}
   @keyframes spin{to{transform:rotate(360deg)}}
   @keyframes toastin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
-  ::-webkit-scrollbar{height:8px;width:8px}::-webkit-scrollbar-thumb{background:var(--btnb);border-radius:4px}
-  textarea:focus,select:focus{outline:1px solid var(--accent)}
-  select{height:36px;background:var(--btn);border:1px solid var(--btnb);color:var(--text);border-radius:8px;padding:0 32px 0 12px;font-size:13px;cursor:pointer}
+  @keyframes popin{from{opacity:0;transform:translateY(4px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+  ::-webkit-scrollbar{height:7px;width:7px}::-webkit-scrollbar-thumb{background:var(--btnb);border-radius:4px}
+  textarea:focus,select:focus{outline:1.5px solid var(--accent);outline-offset:-1px}
+  select{height:34px;background:var(--card);border:1px solid var(--btnb);color:var(--text);border-radius:7px;padding:0 28px 0 10px;font-size:12.5px;font-weight:500;cursor:pointer}
   [hidden]{display:none!important}
   @media (max-width:520px){#hint .sub{display:none}}
-  .tbtn{background:var(--btn);border:1px solid var(--btnb);color:var(--text);width:32px;height:28px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
-  .tbtn.on{border-color:var(--accent);background:var(--btnb)}
-  .grp{display:flex;gap:4px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:3px}
-  .icon{background:none;border:none;color:var(--text);border-radius:5px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
-  .icon:hover{background:var(--btn)}
-  .studiohead{background:var(--bg);border-bottom:1px solid var(--border)}
-  .headmain{min-height:68px;padding:9px 20px;display:flex;gap:18px;align-items:center}
-  .modelslot{width:270px;margin-left:auto;flex:0 0 270px}
-  .controlpanel{border-top:1px solid var(--border)}
-  .controltoggle{width:100%;height:30px;padding:0 20px;background:transparent;border:0;border-bottom:1px solid var(--border);color:var(--control-sub);font:inherit;font-size:11px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:flex-end;text-align:left}
-  .controltoggleinner{width:270px;display:flex;align-items:center;justify-content:flex-end;gap:7px}
-  .controltoggle:hover{background:var(--btn);color:var(--text)}
-  .controltoggle:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-  .controlpanel.collapsed .controltoggle{border-bottom:0}
-  .paramgrid{min-height:62px;padding:8px 20px 10px;display:flex;gap:14px;align-items:flex-end;justify-content:flex-end;flex-wrap:wrap}
-  .railicon{width:16px;height:16px;display:block;flex:0 0 16px}
+  .tbtn{background:transparent;border:1px solid transparent;color:var(--sub);width:30px;height:28px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;transition:background .12s,color .12s,border-color .12s}
+  .tbtn:hover:not(:disabled){background:var(--btn);color:var(--text)}
+  .tbtn.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,var(--card));color:var(--text)}
+  .grp{display:inline-flex;gap:2px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:2px;align-items:center}
+  .icon{background:none;border:none;color:var(--sub);border-radius:5px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;transition:background .12s,color .12s}
+  .icon:hover{background:var(--btn);color:var(--text)}
+
+  /* ---------- Top chrome: compact single-row command bar ---------- */
+  .studiohead{position:relative;background:var(--card);border-bottom:1px solid var(--border);display:flex;align-items:flex-end;gap:12px;padding:7px 16px 9px;min-height:58px;flex-wrap:wrap}
+  .headmain{display:flex;gap:12px;align-items:flex-end;min-width:0}
+  .brandmark{display:flex;align-items:baseline;gap:6px;white-space:nowrap;padding:0 10px 7px 0;border-right:1px solid var(--border)}
+  .brandname{font-size:15px;font-weight:650;letter-spacing:-.25px;color:var(--text)}
+  .brandsub{font-size:12px;font-weight:500;color:var(--sub)}
+  .modelslot{width:236px;flex:0 1 236px}
+  .controlpanel{display:flex;align-items:flex-end;gap:10px;flex:1;min-width:0}
+  .controltoggle{height:34px;padding:0 10px;background:var(--panel);border:1px solid var(--border);border-radius:7px;color:var(--control-sub);font:inherit;font-size:11.5px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;order:2;margin-left:auto}
+  .controltoggleinner{display:flex;align-items:center;gap:6px}
+  .controltoggle:hover{background:var(--btn);color:var(--text);border-color:var(--btnb)}
+  .controltoggle:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .paramgrid{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;order:1}
+  .headutil{display:flex;align-items:center;gap:6px;flex-shrink:0}
+  .themebtn{width:34px;height:34px;border-radius:7px;border:1px solid var(--border);background:var(--panel);color:var(--sub);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:0}
+  .themebtn:hover{color:var(--text);border-color:var(--btnb);background:var(--btn)}
+  .themebtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .railicon{width:15px;height:15px;display:block;flex:0 0 15px}
   .trayframe{width:100%;height:100%;min-width:0;min-height:0;display:flex}
   .traycontent{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
-  .trayrail{width:36px;flex:0 0 36px;min-height:0;padding:9px 0;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--sub);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:10px;box-shadow:var(--shadow)}
+  .trayrail{width:36px;flex:0 0 36px;min-height:0;padding:10px 0;border:1px solid var(--border);border-radius:10px;background:var(--card);color:var(--sub);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:10px;box-shadow:var(--shadow)}
   .trayframe.expanded .trayrail{margin-left:8px}
   .trayrail:hover{border-color:var(--btnb);color:var(--text);background:var(--panel)}
   .trayrail:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   .trayraillabel{writing-mode:vertical-rl;font-size:12px;font-weight:600;color:var(--text)}
   #studiogrid>.card{grid-column:1;min-height:0;overflow-y:auto}#splith{grid-column:2}#traycol{grid-column:3}
   #generateBtn{position:sticky;bottom:0}
-  .controlfield{display:grid;grid-template-rows:12px 36px;gap:6px;align-items:center;min-width:0}
-  .qualityfield,.sizefield{width:max-content}.aspectfield{width:126px}.thinkingfield{width:max-content}
-  .toplbl{font-size:10px;line-height:12px;color:var(--control-sub);text-transform:uppercase;letter-spacing:.65px;font-weight:600}
-  .segctl{display:grid;grid-template-columns:repeat(var(--segments),64px);gap:2px;width:max-content;height:36px;padding:3px;background:var(--btn);border:1px solid var(--btnb);border-radius:8px}
-  .segopt{width:64px;height:28px;padding:0 8px;border:0;border-radius:5px;background:transparent;color:var(--control-sub);font:inherit;font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap}
-  .segopt:hover:not(.on){color:var(--text);background:color-mix(in srgb,var(--btnb) 55%,transparent)}
-  .segopt.on{color:var(--text);background:var(--card);box-shadow:0 1px 2px rgba(0,0,0,.12),inset 0 0 0 1px color-mix(in srgb,var(--btnb) 72%,transparent)}
+  .controlfield{display:grid;grid-template-rows:12px 36px;gap:3px;align-items:center;min-width:0}
+  .qualityfield,.sizefield{width:max-content}.aspectfield{width:112px}.thinkingfield{width:max-content}
+  /* Calm sentence-case labels (no uppercase eyebrows). */
+  .toplbl{font-size:11px;line-height:12px;color:var(--control-sub);font-weight:500}
+  .segctl{display:grid;grid-template-columns:repeat(var(--segments),64px);gap:2px;width:max-content;height:34px;padding:2px;background:var(--panel);border:1px solid var(--border);border-radius:7px}
+  .segopt{width:64px;height:28px;padding:0 6px;border:0;border-radius:5px;background:transparent;color:var(--control-sub);font:inherit;font-size:11.5px;font-weight:500;cursor:pointer;white-space:nowrap}
+  .segopt:hover:not(.on){color:var(--text);background:color-mix(in srgb,var(--btnb) 45%,transparent)}
+  .segopt.on{color:var(--text);background:var(--card);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.1),inset 0 0 0 1px var(--border)}
   .segopt:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-  @media (max-width:700px){.headmain{align-items:flex-start;flex-wrap:wrap}.modelslot{width:100%;margin-left:0;flex-basis:100%}.controltoggleinner{width:100%}.paramgrid{justify-content:flex-start}}
-  .promptchip.on{border-color:var(--accent)!important;background:color-mix(in srgb,var(--accent) 16%,var(--btn))!important}
-  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow)}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow)}
   .job img{width:100%;border-radius:6px;display:block;cursor:zoom-in;background:#fff}
   .job img.g{aspect-ratio:1/1;object-fit:contain}
   .srcthumb{width:100%;border-radius:6px;display:block;cursor:pointer;background:#fff;border:1px solid var(--border)}
   .srcthumb:hover{border-color:var(--accent)}
-  .visionbar,.layerbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 8px;background:var(--panel);border:1px solid var(--border);border-radius:8px}
-  .vbtn{background:var(--card);border:1px solid var(--btnb);color:var(--text);padding:4px 9px;border-radius:6px;font-size:11px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-  .vbtn:hover:not(:disabled){border-color:var(--accent)}
+
+  /* ---------- Canvas stage & toolbar ---------- */
+  .canvasstage{flex:1;display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0;position:relative}
+  .swatchbtn{width:20px;height:20px;border-radius:5px;cursor:pointer;padding:0;border:2px solid transparent;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
+  .swatchbtn.on{border-color:var(--text);box-shadow:0 0 0 1px var(--card),inset 0 0 0 1px rgba(0,0,0,.12)}
+  .maskbadge{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border:1.5px dashed #d97706;border-radius:6px;font-size:11.5px;font-weight:500;color:var(--text);background:color-mix(in srgb,#d97706 10%,var(--card))}
+
+  /* ---------- Vision bar + layer bar ---------- */
+  .visionbar,.layerbar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:5px 7px;background:var(--panel);border:1px solid var(--border);border-radius:8px}
+  .barlbl{font-size:11.5px;color:var(--sub);font-weight:500;padding:0 4px}
+  .vbtn{background:var(--card);border:1px solid var(--border);color:var(--text);height:28px;padding:0 8px;border-radius:6px;font-size:11.5px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;transition:border-color .12s,background .12s}
+  .vbtn-row{display:inline-flex;align-items:center;gap:5px}
+  .vbtn svg{color:var(--sub);flex-shrink:0}
+  .vbtn:hover:not(:disabled){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 6%,var(--card))}
+  .vbtn:hover:not(:disabled) svg{color:var(--accent)}
   .vbtn:disabled{opacity:.42;cursor:not-allowed}
-  .vbtn.on{border:1.5px solid var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--card))}
-  .layerchip{display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:6px;font-size:11px;background:var(--card);border:1px solid var(--btnb);color:var(--text);cursor:pointer}
+  .vbtn.on{border:1.5px solid var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--card))}
+  .layerchip{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:6px;font-size:11.5px;background:var(--card);border:1px solid var(--border);color:var(--text);cursor:pointer}
   .layerchip.sel{border:1.5px solid var(--accent)}
   .layerchip.off{border-style:dashed;opacity:.55;text-decoration:line-through}
-  .exdrawer{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;padding:8px;background:var(--panel);border:1px solid var(--border);border-radius:10px}
-  .exslot{display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;min-height:76px;padding:6px;border:1.5px dashed var(--btnb);border-radius:8px;background:var(--card);text-align:center;font-size:11px;color:var(--sub);cursor:pointer;position:relative;overflow:hidden}
+
+  /* ---------- Delayed visual Before -> After hover preview popover ---------- */
+  .vpop{position:fixed;z-index:1100;width:248px;padding:10px;border-radius:10px;background:var(--card);border:1px solid var(--border);box-shadow:var(--pop-shadow);pointer-events:none;animation:popin .14s ease-out}
+  .vpop-art{width:100%;height:68px;border-radius:7px;background:var(--panel);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;margin-bottom:8px;overflow:hidden}
+  .vpop-title{font-size:12px;font-weight:600;color:var(--text);margin-bottom:2px}
+  .vpop-desc{font-size:11.5px;line-height:1.4;color:var(--sub)}
+  .vpop-meta{display:inline-block;margin-top:6px;font-size:10.5px;font-weight:500;color:var(--sub);background:var(--panel);border:1px solid var(--border);border-radius:5px;padding:2px 6px}
+
+  /* ---------- Unified prompt composer ---------- */
+  .composer{display:flex;flex-direction:column;gap:6px;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:8px 10px}
+  .composer-top{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+  .promptchip{background:var(--card);border:1px solid var(--border);color:var(--sub);height:24px;padding:0 8px;border-radius:6px;font-size:11.5px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+  .promptchip:hover{color:var(--text);border-color:var(--btnb)}
+  .promptchip.on{border-color:var(--accent)!important;color:var(--text)!important;background:color-mix(in srgb,var(--accent) 12%,var(--card))!important}
+  #promptta{background:var(--card);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:13px;line-height:1.5;padding:8px 11px;font-family:inherit;width:100%;resize:vertical}
+  .composer-foot{display:flex;align-items:center;gap:8px}
+  .genbtn{background:var(--cta-bg);border:1px solid transparent;color:var(--cta-fg);font-size:13.5px;font-weight:600;height:38px;padding:0 16px;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:background .12s,opacity .12s;margin-left:auto}
+  .genbtn:hover:not(:disabled){background:var(--cta-hover)}
+  .genbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .exdrawer{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;padding:8px;background:var(--card);border:1px solid var(--border);border-radius:8px}
+  .exslot{display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;min-height:68px;padding:6px;border:1.5px dashed var(--btnb);border-radius:7px;background:var(--panel);text-align:center;font-size:11px;color:var(--sub);cursor:pointer;position:relative;overflow:hidden}
   .exslot.filled{border-style:solid;border-color:var(--accent)}
-  .exslot img{max-height:66px;max-width:100%;border-radius:4px;display:block}
-  .microbtn{background:var(--btn);border:1px solid var(--btnb);color:var(--text);padding:2px 6px;border-radius:5px;font-size:10px;cursor:pointer;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center;gap:3px}
+  .exslot img{max-height:58px;max-width:100%;border-radius:4px;display:block}
+  .microbtn{background:var(--btn);border:1px solid var(--border);color:var(--text);padding:2px 7px;border-radius:5px;font-size:10.5px;font-weight:500;cursor:pointer;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center;gap:3px}
   .microbtn:hover{border-color:var(--accent)}
   .tbtn:disabled{opacity:.35;cursor:default}
   .modelslot.controlfield{grid-template-rows:12px 36px auto}
-  .modelnote{font-size:11px;line-height:1.4;color:var(--control-sub)}
-  .srcpanel{width:158px;display:flex;flex-direction:column;gap:8px;min-height:0}
-  .srclist{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:2px}
-  .srcrail{width:44px;display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 0;color:var(--sub);cursor:pointer;border:1px solid var(--border)}
+  .modelnote{font-size:11px;line-height:1.35;color:var(--control-sub)}
+  .srcpanel{width:148px;display:flex;flex-direction:column;gap:8px;min-height:0}
+  .srclist{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-right:2px}
+  .srcrail{width:40px;display:flex;flex-direction:column;align-items:center;gap:10px;padding:12px 0;color:var(--sub);cursor:pointer;border:1px solid var(--border)}
   .srcrail span{writing-mode:vertical-rl;font-size:12px;font-weight:600;color:var(--text)}
-  /* Phones and narrow windows: one column (sources, canvas card, Generated) that the page
-     scrolls, instead of side-by-side columns wider than the screen. */
+
+  .zoompill{position:absolute;bottom:10px;right:10px;display:flex;gap:1px;padding:2px;border-radius:7px;background:rgba(255,255,255,.94);border:1px solid #d5d9e2;box-shadow:0 2px 8px rgba(15,23,42,.08)}
+  .zoompill .icon{color:#334155}
+  .zoompill .icon:hover{background:#eef0f4;color:#0f172a}
+
+  /* Compact desktop / laptop height (e.g. 1024x769) */
+  @media (max-height:800px){
+    .studiohead{padding:6px 14px;min-height:46px}
+    #main{padding:10px 14px!important}
+  }
   @media (max-width:700px){
     body,#app{height:auto;min-height:100vh}
     body{overflow-x:hidden;overflow-y:auto}
-    #main{flex-direction:column;padding:12px}
+    .studiohead{align-items:flex-start;padding:10px 12px;gap:8px}
+    .headmain{width:100%;flex-wrap:wrap;gap:8px}
+    .brandmark{border-right:0;padding-right:0}
+    .modelslot{width:100%;margin-left:0;flex-basis:100%}
+    .controlpanel{width:100%;flex-direction:column;align-items:stretch}
+    .controltoggle{order:0;margin-left:0;width:100%;justify-content:space-between}
+    .controltoggleinner{width:100%;justify-content:space-between}
+    .paramgrid{justify-content:flex-start;width:100%}
+    .headutil{position:absolute;top:8px;right:12px;margin-left:0}
+    select,#promptta,input{font-size:16px!important}
+    #main{flex-direction:column;padding:10px 12px}
     #srccol{flex-direction:column}
     .srcpanel{width:100%}
     .srclist{flex-direction:row;overflow-x:auto;overflow-y:hidden;padding:0 0 4px}
@@ -817,13 +888,13 @@ PAGE = r"""<!doctype html>
     .srcrail span{writing-mode:horizontal-tb}
     #studiogrid{display:flex!important;flex-direction:column}
     #studiogrid>.card{overflow:visible}
-    #generateBtn{position:static}
+    #generateBtn{position:static;width:100%}
     #splith{display:none!important}
-    #cvwrap{flex:none!important;height:min(60vh,520px);min-height:280px!important}
+    #cvwrap{flex:none!important;height:min(56vh,480px);min-height:260px!important}
     .trayframe:not(.expanded) .trayrail{width:100%;flex:none;height:40px;flex-direction:row;justify-content:center;padding:0 12px}
     .trayframe:not(.expanded) .trayraillabel{writing-mode:horizontal-tb}
     .controlfield{grid-template-rows:12px auto}
-    .qualityfield,.sizefield,.thinkingfield{width:100%}
+    .qualityfield,.sizefield,.thinkingfield,.aspectfield{width:100%}
     .segctl{width:100%;height:auto;grid-template-columns:repeat(auto-fit,minmax(56px,1fr))}
     .segopt{width:auto}
   }
@@ -836,7 +907,15 @@ const BOOT = /*__BOOT__*/;
   const MM={}; BOOT.models.forEach(m=>{MM[m.alias]=m;});
   const BRUSH_PX = [2,4,6,10,14], BRUSH_DOT=[6,9,12,15,18], PAD=12;
   const SWATCHES = ["#FF3B30","#2979FF","#FF9100","#111111"];
+  const initTheme = (() => {
+    try {
+      const saved = window.localStorage && localStorage.getItem("genimg_draw_theme");
+      if (saved === "light" || saved === "dark") return saved;
+    } catch(e){}
+    return (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+  })();
   const S = {
+    theme: initTheme,
     prompt: BOOT.defaultPrompt, promptExpanded:true,
     model: BOOT.defaultModel, quality:"medium", resolution:"1K", aspect:"auto", thinking:"minimal",
     tool:"pen", color:"#FF3B30", customColor:"#8E24AA", brushLevel:2,
@@ -844,7 +923,7 @@ const BOOT = /*__BOOT__*/;
     exampleOpen:false, exampleBefore:null, exampleAfter:null,
     history:[],  // undoable stroke actions: {type:"stroke"|"mask",stroke} or {type:"delete",removed:[{stroke,index}]}
     view:{x:0,y:0,s:1}, viewTouched:false,  // untouched: the view refits its content on resize
-    jobs:[], splitPct:50, trayCollapsed:false, trayAuto:true, srcCollapsed:false,
+    jobs:[], splitPct:52, trayCollapsed:false, trayAuto:true, srcCollapsed:false,
     trayScope:"session", trayView:"list", historyItems:[], historyError:"",
     // On a phone the generation controls start folded, so the canvas starts on the first screen.
     lightbox:null, shortcutsOpen:false, dragActive:false, controlsCollapsed:window.matchMedia("(max-width:700px)").matches,
@@ -852,8 +931,171 @@ const BOOT = /*__BOOT__*/;
   };
   let _jid=0, _iid=0, canvasRev=0; const IMGS={}; let cv=null, off=null, maskOff=null, maskPat=null, cur=null;
   let drawing=false, deleting=null, panning=null, movingId=null, moveOff=null, ro=null, cvSize=null;
+  let vpopTimer=null, vpopAnchor=null;
   const $ = (id)=>document.getElementById(id);
   const esc = (s)=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+  // ---------- Vision preview diagrams (crisp inline Before -> After SVGs) ----------
+  const VISION_TIPS = {
+    cutout: {
+      title: "Transparent cutout",
+      desc: "Lifts the main subject onto a clear alpha background with clean edges.",
+      meta: "4-channel RGBA PNG",
+      art: `<svg width="216" height="54" viewBox="0 0 216 54" fill="none">
+        <defs>
+          <clipPath id="vpCutL"><rect x="6" y="5" width="76" height="44" rx="5"/></clipPath>
+          <pattern id="vpChk" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="4" height="4" fill="#cbd5e1" fill-opacity=".65"/><rect x="4" y="4" width="4" height="4" fill="#cbd5e1" fill-opacity=".65"/></pattern>
+        </defs>
+        <g clip-path="url(#vpCutL)">
+          <rect x="6" y="5" width="76" height="44" fill="#94a3b8" fill-opacity=".24"/>
+          <rect x="6" y="34" width="76" height="15" fill="#64748b" fill-opacity=".18"/>
+        </g>
+        <rect x="6" y="5" width="76" height="44" rx="5" stroke="currentColor" stroke-opacity=".25"/>
+        <polygon points="27,13 36,21 52,21 61,13 60,30 44,43 28,30" fill="#334155"/>
+        <polygon points="29,30 44,43 38,31" fill="#e2e8f0"/><polygon points="59,30 44,43 50,31" fill="#e2e8f0"/>
+        <polygon points="42,39 46,39 44,43" fill="#0f172a"/>
+        <path d="M94 27h24m-6-5 6 5-6 5" stroke="currentColor" stroke-opacity=".45" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="132" y="5" width="76" height="44" rx="5" fill="url(#vpChk)" stroke="currentColor" stroke-opacity=".25"/>
+        <polygon points="153,13 162,21 178,21 187,13 186,30 170,43 154,30" fill="var(--accent)"/>
+        <polygon points="155,30 170,43 164,31" fill="#ffffff" fill-opacity=".88"/><polygon points="185,30 170,43 176,31" fill="#ffffff" fill-opacity=".88"/>
+        <polygon points="168,39 172,39 170,43" fill="#0f172a"/>
+      </svg>`
+    },
+    layers: {
+      title: "Split into layers",
+      desc: "Separates an inpainted empty background plus movable transparent object layers.",
+      meta: "2K · High thinking",
+      art: `<svg width="216" height="54" viewBox="0 0 216 54" fill="none">
+        <rect x="8" y="6" width="72" height="42" rx="5" fill="#94a3b8" fill-opacity=".2" stroke="currentColor" stroke-opacity=".25"/>
+        <rect x="18" y="26" width="22" height="16" rx="2" fill="#475569"/>
+        <circle cx="58" cy="24" r="9" fill="#64748b"/>
+        <path d="M94 27h24m-6-5 6 5-6 5" stroke="currentColor" stroke-opacity=".45" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="134" y="22" width="54" height="24" rx="4" fill="#94a3b8" fill-opacity=".28" stroke="currentColor" stroke-opacity=".3"/>
+        <rect x="145" y="14" width="54" height="24" rx="4" fill="var(--card)" fill-opacity=".9" stroke="var(--accent)" stroke-width="1.3"/>
+        <rect x="151" y="21" width="16" height="11" rx="2" fill="var(--accent)" fill-opacity=".75"/>
+        <rect x="156" y="6" width="54" height="24" rx="4" fill="var(--card)" fill-opacity=".92" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="3 2"/>
+        <circle cx="192" cy="18" r="6" fill="var(--accent)"/>
+      </svg>`
+    },
+    svg: {
+      title: "Editable layered SVG",
+      desc: "Converts diagrams and UI graphics into clean vector paths and live text.",
+      meta: "Editable SVG + preview PNG",
+      art: `<svg width="216" height="54" viewBox="0 0 216 54" fill="none">
+        <rect x="8" y="6" width="72" height="42" rx="5" fill="#94a3b8" fill-opacity=".22" stroke="currentColor" stroke-opacity=".25"/>
+        <rect x="18" y="14" width="52" height="10" rx="2" fill="#64748b" fill-opacity=".55"/>
+        <rect x="18" y="29" width="34" height="10" rx="2" fill="#64748b" fill-opacity=".35"/>
+        <path d="M94 27h24m-6-5 6 5-6 5" stroke="currentColor" stroke-opacity=".45" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="134" y="6" width="74" height="42" rx="5" fill="var(--card)" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="3 2"/>
+        <rect x="131" y="3" width="6" height="6" fill="var(--card)" stroke="var(--accent)" stroke-width="1.4"/>
+        <rect x="205" y="3" width="6" height="6" fill="var(--card)" stroke="var(--accent)" stroke-width="1.4"/>
+        <rect x="131" y="45" width="6" height="6" fill="var(--card)" stroke="var(--accent)" stroke-width="1.4"/>
+        <rect x="205" y="45" width="6" height="6" fill="var(--card)" stroke="var(--accent)" stroke-width="1.4"/>
+        <text x="148" y="32" font-size="16" font-weight="700" fill="var(--text)" font-family="-apple-system,sans-serif">Aa</text>
+        <line x1="173" y1="18" x2="173" y2="35" stroke="var(--accent)" stroke-width="1.8"/>
+      </svg>`
+    },
+    upscale2k: {
+      title: "Direct 2K upscale",
+      desc: "Sharpens edges and fine texture while preserving exact composition.",
+      meta: "0 thinking tokens · ~10s",
+      art: `<svg width="216" height="54" viewBox="0 0 216 54" fill="none">
+        <rect x="10" y="6" width="68" height="42" rx="5" fill="#94a3b8" fill-opacity=".18" stroke="currentColor" stroke-opacity=".25"/>
+        <path d="M22 40h8v-8h8v-8h8v-8h14v24H22Z" fill="#64748b" fill-opacity=".65"/>
+        <path d="M94 27h24m-6-5 6 5-6 5" stroke="currentColor" stroke-opacity=".45" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="134" y="6" width="74" height="42" rx="5" fill="var(--card)" stroke="var(--accent)" stroke-width="1.4"/>
+        <path d="M144 40c10-20 26-26 42-26v26h-42Z" fill="var(--accent)" fill-opacity=".75"/>
+        <rect x="176" y="10" width="26" height="14" rx="3" fill="var(--cta-bg)"/><text x="181" y="20" font-size="9" font-weight="700" fill="var(--cta-fg)" font-family="-apple-system,sans-serif">2K</text>
+      </svg>`
+    },
+    upscale4k: {
+      title: "Direct 4K upscale",
+      desc: "Magnifies up to 4× per edge (16× pixels) with crisp edges and zero drift.",
+      meta: "0 thinking tokens · ~12s",
+      art: `<svg width="216" height="54" viewBox="0 0 216 54" fill="none">
+        <rect x="10" y="6" width="68" height="42" rx="5" fill="#94a3b8" fill-opacity=".18" stroke="currentColor" stroke-opacity=".25"/>
+        <path d="M22 40h10v-10h10v-10h10v-6h8v26H22Z" fill="#64748b" fill-opacity=".65"/>
+        <path d="M94 27h24m-6-5 6 5-6 5" stroke="currentColor" stroke-opacity=".45" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="134" y="6" width="74" height="42" rx="5" fill="var(--card)" stroke="var(--accent)" stroke-width="1.4"/>
+        <path d="M144 40c10-22 28-28 48-28v28h-48Z" fill="var(--accent)"/>
+        <rect x="176" y="10" width="26" height="14" rx="3" fill="var(--cta-bg)"/><text x="181" y="20" font-size="9" font-weight="700" fill="var(--cta-fg)" font-family="-apple-system,sans-serif">4K</text>
+      </svg>`
+    },
+    mask: {
+      title: "Binary mask brush (M)",
+      desc: "Paint the exact area to regenerate; everything outside stays untouched.",
+      meta: "Nano Banana 3 · Hatched preview",
+      art: `<svg width="216" height="54" viewBox="0 0 216 54" fill="none">
+        <defs><pattern id="vpHatch" width="6" height="6" patternUnits="userSpaceOnUse"><rect width="6" height="6" fill="#d97706" fill-opacity=".28"/><path d="M0 6L6 0" stroke="#b45309" stroke-width="1.4"/></pattern></defs>
+        <rect x="8" y="6" width="72" height="42" rx="5" fill="#94a3b8" fill-opacity=".2" stroke="currentColor" stroke-opacity=".25"/>
+        <rect x="16" y="14" width="24" height="26" rx="3" fill="#475569" fill-opacity=".5"/>
+        <rect x="44" y="14" width="28" height="26" rx="4" fill="url(#vpHatch)" stroke="#d97706" stroke-dasharray="3 2"/>
+        <path d="M94 27h24m-6-5 6 5-6 5" stroke="currentColor" stroke-opacity=".45" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="134" y="6" width="74" height="42" rx="5" fill="#94a3b8" fill-opacity=".2" stroke="currentColor" stroke-opacity=".25"/>
+        <rect x="142" y="14" width="24" height="26" rx="3" fill="#475569" fill-opacity=".5"/>
+        <circle cx="185" cy="27" r="12" fill="var(--accent)"/>
+      </svg>`
+    },
+    export: {
+      title: "Export canvas PNG",
+      desc: "Downloads your current layered or edited canvas straight from the browser.",
+      meta: "Offline · $0 · Instant",
+      art: `<svg width="216" height="54" viewBox="0 0 216 54" fill="none">
+        <rect x="28" y="8" width="56" height="38" rx="5" fill="var(--card)" stroke="currentColor" stroke-opacity=".35"/>
+        <path d="M98 27h22m-5-5 5 5-5 5" stroke="currentColor" stroke-opacity=".45" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="136" y="8" width="52" height="38" rx="5" fill="var(--panel)" stroke="var(--accent)" stroke-width="1.4"/>
+        <path d="M162 17v14m-5-5 5 5 5-5" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="150" y="42" font-size="9" font-weight="600" fill="var(--sub)" font-family="-apple-system,sans-serif">PNG</text>
+      </svg>`
+    }
+  };
+
+  function showVisionPop(el){
+    const key = el && el.dataset && el.dataset.vtip;
+    const tip = key && VISION_TIPS[key];
+    if(!tip) return;
+    hideVisionPop();
+    vpopAnchor = el;
+    el.setAttribute("aria-describedby", "visionPop");
+    const pop = document.createElement("div");
+    pop.id = "visionPop";
+    pop.className = "vpop";
+    pop.setAttribute("role", "tooltip");
+    pop.innerHTML = `<div class="vpop-art">${tip.art}</div><div class="vpop-title">${esc(tip.title)}</div><div class="vpop-desc">${esc(tip.desc)}</div><span class="vpop-meta">${esc(tip.meta)}</span>`;
+    document.body.appendChild(pop);
+    const r = el.getBoundingClientRect(), pr = pop.getBoundingClientRect(), pad = 10;
+    const left = Math.max(pad, Math.min(window.innerWidth - pr.width - pad, r.left + r.width/2 - pr.width/2));
+    let top = r.top - pr.height - 8;
+    if(top < pad) top = r.bottom + 8;
+    if(top + pr.height > window.innerHeight - pad) top = Math.max(pad, window.innerHeight - pr.height - pad);
+    pop.style.left = Math.round(left) + "px";
+    pop.style.top = Math.round(top) + "px";
+  }
+  function hideVisionPop(){
+    clearTimeout(vpopTimer); vpopTimer = null;
+    if(vpopAnchor){ vpopAnchor.removeAttribute("aria-describedby"); vpopAnchor = null; }
+    const old = $("visionPop"); if(old) old.remove();
+  }
+  function scheduleVisionPop(el, immediate){
+    clearTimeout(vpopTimer);
+    if(!el || !el.dataset || !el.dataset.vtip){ hideVisionPop(); return; }
+    if(immediate) showVisionPop(el);
+    else vpopTimer = setTimeout(()=>showVisionPop(el), 240);
+  }
+  function applyTheme(t, persist){
+    S.theme = (t === "dark") ? "dark" : "light";
+    if(document.documentElement) document.documentElement.setAttribute("data-theme", S.theme);
+    if(persist) { try { localStorage.setItem("genimg_draw_theme", S.theme); } catch(e){} }
+    const ico = S.theme === "dark"
+      ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>'
+      : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+    for(const b of document.querySelectorAll('[data-act="toggleTheme"]')){
+      b.innerHTML = ico;
+      const lbl = S.theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
+      b.title = lbl;
+      b.setAttribute("aria-label", lbl);
+    }
+  }
 
   // ---------- static shell ----------
   function shell(){
@@ -868,9 +1110,9 @@ const BOOT = /*__BOOT__*/;
     $("app").innerHTML = `
       <header class="studiohead">
         <div class="headmain">
-          <div style="display:flex;flex-direction:column;gap:2px;min-width:104px">
-            <div style="font-size:16px;font-weight:600;letter-spacing:-.2px">genimg</div>
-            <div style="font-size:11px;color:var(--accent);letter-spacing:1px;text-transform:uppercase;font-weight:500">draw studio</div>
+          <div class="brandmark">
+            <span class="brandname">genimg</span>
+            <span class="brandsub">Draw</span>
           </div>
           <div class="modelslot controlfield">
             <label class="toplbl" for="modelSel">Model</label>
@@ -879,35 +1121,44 @@ const BOOT = /*__BOOT__*/;
           </div>
         </div>
         <div id="generationControls" class="controlpanel">
-          <button id="controlsToggle" class="controltoggle" type="button" data-act="toggleControls" aria-expanded="true" aria-controls="paramControls"><span class="controltoggleinner"><span>Generation controls</span><span id="controlsIcon" aria-hidden="true"></span></span></button>
+          <button id="controlsToggle" class="controltoggle" type="button" data-act="toggleControls" aria-expanded="true" aria-controls="paramControls"><span class="controltoggleinner"><span>Controls</span><span id="controlsIcon" aria-hidden="true"></span></span></button>
           <div id="paramControls" class="paramgrid"></div>
         </div>
+        <div class="headutil">
+          <button type="button" class="themebtn" data-act="toggleTheme" title="Switch theme" aria-label="Switch theme"></button>
+        </div>
       </header>
-      <div id="main" style="flex:1;display:flex;min-height:0;padding:16px 20px;gap:10px">
+      <div id="main" style="flex:1;display:flex;min-height:0;padding:12px 16px;gap:10px">
         <div id="srccol" style="display:flex"></div>
         <div id="studiogrid" style="flex:1;display:grid;gap:10px;min-height:0;min-width:0">
-          <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0">
-            <div id="toolbar" style="display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;row-gap:8px"></div>
+          <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0">
             <div id="layerbar" hidden></div>
-            <div id="cvwrap" style="position:relative;background:#fff;border:2px solid var(--border);border-radius:8px;overflow:hidden;flex:1;min-height:340px">
-              <canvas id="cv" style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair"></canvas>
-              <div style="position:absolute;bottom:12px;right:12px;display:flex;gap:2px" class="card">
-                <button class="icon" style="width:26px;height:24px;font-size:14px" data-act="zoomOut" title="Zoom out">−</button>
-                <button class="icon" id="zoompct" style="min-width:42px;height:24px;font-size:11px;color:var(--sub)" data-act="zoomReset" title="Reset zoom (0)">100%</button>
-                <button class="icon" style="width:26px;height:24px;font-size:14px" data-act="zoomIn" title="Zoom in">＋</button>
-                <button class="icon" style="width:26px;height:24px;font-size:12px" data-act="shortcuts" title="Shortcuts (?)">?</button>
-                <button class="icon" style="width:26px;height:24px" data-act="zoomFit" title="Fit to content (F)" aria-label="Fit to content"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg></button>
-              </div>
-              <div id="hint" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;pointer-events:none;padding:0 24px;text-align:center">
-                <div style="font-size:15px;color:var(--faint)">Add, drop or paste images, or start drawing</div>
-                <div class="sub" style="font-size:12px;color:var(--faint);max-width:360px;line-height:1.5">scroll to pan · ⌘/ctrl-scroll to zoom · move tool (V) to drag images</div>
+            <div class="canvasstage">
+              <div id="toolbar" style="display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap"></div>
+              <div id="cvwrap" style="position:relative;background:var(--cv-bg);border:1px solid var(--border);border-radius:8px;overflow:hidden;flex:1;min-height:320px">
+                <canvas id="cv" style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair"></canvas>
+                <div class="zoompill">
+                  <button class="icon" style="width:24px;height:24px;font-size:13px" data-act="zoomOut" title="Zoom out">−</button>
+                  <button class="icon" id="zoompct" style="min-width:40px;height:24px;font-size:11px" data-act="zoomReset" title="Reset zoom (0)">100%</button>
+                  <button class="icon" style="width:24px;height:24px;font-size:13px" data-act="zoomIn" title="Zoom in">＋</button>
+                  <button class="icon" style="width:24px;height:24px;font-size:11.5px" data-act="shortcuts" title="Shortcuts (?)">?</button>
+                  <button class="icon" style="width:24px;height:24px" data-act="zoomFit" title="Fit to content (F)" aria-label="Fit to content"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg></button>
+                </div>
+                <div id="hint" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;pointer-events:none;padding:0 24px;text-align:center">
+                  <div style="font-size:14px;font-weight:500;color:var(--sub)">Add, drop, or paste an image — or start sketching</div>
+                  <div class="sub" style="font-size:12px;color:var(--faint);max-width:360px;line-height:1.5">Scroll to pan · ⌘/ctrl-scroll to zoom · Move (V) to arrange layers</div>
+                </div>
               </div>
             </div>
             <div id="visionbar" hidden></div>
-            <div id="promptbox" style="display:flex;flex-direction:column;gap:4px"></div>
-            <button id="generateBtn" data-act="generate" style="background:var(--accent);border:none;color:#fff;font-size:15px;font-weight:600;padding:12px;border-radius:10px;cursor:pointer;box-shadow:0 4px 14px rgba(76,175,80,.25)">⚡ Generate <span id="costtext" style="font-weight:400;opacity:.85;font-size:13px"></span></button>
+            <div class="composer">
+              <div id="promptbox" style="display:flex;flex-direction:column;gap:6px"></div>
+              <div class="composer-foot">
+                <button id="generateBtn" class="genbtn" data-act="generate"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/></svg><span>Generate</span><span id="costtext" style="font-weight:400;opacity:.75;font-size:12px"></span></button>
+              </div>
+            </div>
           </div>
-          <div id="splith" data-act="split" style="cursor:col-resize;width:14px;margin:0 -4px;display:flex;align-items:center;justify-content:center;touch-action:none"><div style="width:3px;height:56px;background:var(--btnb);border-radius:2px"></div></div>
+          <div id="splith" data-act="split" style="cursor:col-resize;width:12px;margin:0 -3px;display:flex;align-items:center;justify-content:center;touch-action:none"><div style="width:3px;height:48px;background:var(--btnb);border-radius:2px"></div></div>
           <div id="traycol" style="display:flex;flex-direction:column;min-width:0;min-height:0"></div>
         </div>
       </div>
@@ -927,6 +1178,7 @@ const BOOT = /*__BOOT__*/;
     $("modelSel").addEventListener("change", e=>selectModel(e.target.value));
     $("fileIn").addEventListener("change", e=>{ addFiles(Array.from(e.target.files||[]),null); e.target.value=""; });
     ro = new ResizeObserver(sizeCanvas); ro.observe(cv);
+    applyTheme(S.theme, false);
     autoTray(false);
     renderTopbar(); renderToolbar(); renderLayers(); renderVisionBar(); renderPrompt(); renderCost(); renderTray(); renderSrc(); renderGrid();
     sizeCanvas();
@@ -1021,42 +1273,42 @@ const BOOT = /*__BOOT__*/;
   }
   function renderToolbar(){
     const meta=MM[S.model]||{};
-    const tool=(t,svg,title)=>`<button class="tbtn ${S.tool===t?'on':''}" data-act="tool" data-tool="${t}" title="${title}">${svg}</button>`;
-    const sw = SWATCHES.map(c=>`<button data-act="swatch" data-color="${c}" title="${c}" style="width:22px;height:22px;border-radius:50%;background:${c};border:2px solid ${(S.color===c&&S.tool==='pen')?'var(--text)':'var(--border)'};cursor:pointer;padding:0"></button>`).join("");
+    const tool=(t,svg,title,vtip)=>`<button class="tbtn ${S.tool===t?'on':''}" data-act="tool" data-tool="${t}"${vtip?` data-vtip="${vtip}"`:""} title="${title}">${svg}</button>`;
+    const sw = SWATCHES.map(c=>`<button class="swatchbtn ${(S.color===c&&S.tool==='pen')?'on':''}" data-act="swatch" data-color="${c}" title="${c}" style="background:${c}"></button>`).join("");
     const customSel = (S.tool==='pen'&&S.color===S.customColor);
     const maskBtn = meta.maskEdit
-      ? tool("mask",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="4 3"/><circle cx="12" cy="12" r="4" fill="currentColor" fill-opacity=".35"/></svg>',"Mask brush (M) — paint exact edit region (white on binary mask)")
+      ? tool("mask",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="4 3"/><circle cx="12" cy="12" r="4" fill="currentColor" fill-opacity=".3"/></svg>',"Mask brush (M) — paint exact edit region","mask")
       : "";
     const maskBadge = S.maskStrokes.length
-      ? `<span style="display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border:1.5px dashed #d97706;border-radius:999px;font-size:11px;color:var(--text)">${meta.maskEdit?'Mask active':'Mask unsupported on this model'} <button data-act="clearMask" title="Clear mask strokes" style="background:none;border:none;color:var(--sub);cursor:pointer;padding:0;font-size:11px">✕</button></span>`
+      ? `<span class="maskbadge">${meta.maskEdit?'Mask':'No mask'} <button data-act="clearMask" title="Clear mask strokes" style="background:none;border:none;color:var(--sub);cursor:pointer;padding:0;font-size:11px">✕</button></span>`
       : "";
     $("toolbar").innerHTML = `
       <div class="grp">
-        ${tool("move",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>',"Move / select (V)")}
-        ${tool("pen",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',"Pen (P)")}
+        ${tool("move",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>',"Move / select (V)")}
+        ${tool("pen",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>',"Pen (P)")}
         ${maskBtn}
-        ${tool("eraser",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>',"Eraser (E)")}
-        ${tool("strokeDel",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/></svg>',"Trace eraser (D) — delete a whole stroke")}
+        ${tool("eraser",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>',"Eraser (E)")}
+        ${tool("strokeDel",'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/></svg>',"Trace eraser (D) — delete a whole stroke")}
       </div>
-      <div style="display:flex;gap:6px;align-items:center">
+      <div class="swatches" style="display:flex;gap:5px;align-items:center">
         ${sw}
-        <span style="position:relative;width:22px;height:22px;display:inline-block">
-          <span style="position:absolute;inset:0;border-radius:50%;background:conic-gradient(#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00);border:2px solid ${customSel?'var(--text)':'var(--border)'};box-sizing:border-box"></span>
+        <span style="position:relative;width:20px;height:20px;display:inline-block">
+          <span style="position:absolute;inset:0;border-radius:5px;background:conic-gradient(#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00);border:2px solid ${customSel?'var(--text)':'var(--border)'};box-sizing:border-box"></span>
           <input type="color" value="${S.customColor}" data-act="custom" title="Any color" style="position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer">
         </span>
       </div>
-      <div class="grp" style="align-items:center;gap:2px">
-        <button class="icon" style="width:24px;height:28px;font-size:14px;opacity:${S.brushLevel===0?.3:1}" data-act="brushDown" title="Thinner ([)">−</button>
-        <span title="Brush ${S.brushLevel+1}/5" style="display:inline-block;width:20px;height:20px;position:relative"><span style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:${BRUSH_DOT[S.brushLevel]}px;height:${BRUSH_DOT[S.brushLevel]}px;border-radius:50%;background:${S.tool==='mask'?'#d97706':S.color}"></span></span>
-        <button class="icon" style="width:24px;height:28px;font-size:14px;opacity:${S.brushLevel===4?.3:1}" data-act="brushUp" title="Thicker (])">＋</button>
+      <div class="grp" style="align-items:center;gap:1px">
+        <button class="icon" style="width:22px;height:26px;font-size:13px;opacity:${S.brushLevel===0?.3:1}" data-act="brushDown" title="Thinner ([)">−</button>
+        <span title="Brush ${S.brushLevel+1}/5" style="display:inline-block;width:18px;height:18px;position:relative"><span style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:${BRUSH_DOT[S.brushLevel]}px;height:${BRUSH_DOT[S.brushLevel]}px;border-radius:50%;background:${S.tool==='mask'?'#d97706':S.color}"></span></span>
+        <button class="icon" style="width:22px;height:26px;font-size:13px;opacity:${S.brushLevel===4?.3:1}" data-act="brushUp" title="Thicker (])">＋</button>
       </div>
       <div class="grp">
-        <button class="tbtn" data-act="addImage" title="Add image (or paste with ⌘V)" aria-label="Add image"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/></svg></button>
-        <button class="tbtn" data-act="removeSel" title="Remove selected image (Delete)" aria-label="Remove selected image"${S.selectedId==null?" disabled":""}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5h6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/></svg></button>
+        <button class="tbtn" data-act="addImage" title="Add image (or paste with ⌘V)" aria-label="Add image"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/></svg></button>
+        <button class="tbtn" data-act="removeSel" title="Remove selected image (Delete)" aria-label="Remove selected image"${S.selectedId==null?" disabled":""}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5h6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/></svg></button>
       </div>
       <div class="grp">
-        <button class="tbtn" data-act="undo" title="Undo (⌘Z)">↩</button>
-        <button class="tbtn" data-act="clear" title="Clear canvas">✕</button>
+        <button class="tbtn" data-act="undo" title="Undo (⌘Z)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></button>
+        <button class="tbtn" data-act="clear" title="Clear canvas"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button>
       </div>
       ${maskBadge}`;
     cv.style.cursor = S.tool==="move" ? "default" : "crosshair";
@@ -1071,42 +1323,50 @@ const BOOT = /*__BOOT__*/;
       const cls=`layerchip ${S.selectedId===it.id?'sel':''} ${it.hidden?'off':''}`;
       return `<span class="${cls}" data-act="selectLayer" data-id="${it.id}"><button type="button" class="icon" style="width:16px;height:16px;font-size:11px" data-act="toggleLayer" data-id="${it.id}" title="${it.hidden?'Show layer':'Hide layer'}">${it.hidden?'○':'●'}</button><span>${esc(label)}</span></span>`;
     }).join("");
-    bar.innerHTML=`<span style="font-size:10px;color:var(--sub);text-transform:uppercase;letter-spacing:.6px;font-weight:600">Layers</span>${chips}<span style="flex:1"></span><button type="button" class="microbtn" data-act="exportCanvas" ${hasVisibleContent()?'':'disabled'} title="Download recomposed canvas as PNG ($0)">⬇ Export PNG</button>`;
+    bar.innerHTML=`<span class="barlbl">Layers</span>${chips}<span style="flex:1"></span><button type="button" class="microbtn" data-act="exportCanvas" data-vtip="export" ${hasVisibleContent()?'':'disabled'}>Export PNG</button>`;
   }
   function renderVisionBar(){
     const bar=$("visionbar"); if(!bar)return;
     const meta=MM[S.model]||{};
     const hasImg=hasVisibleContent();
+    const icons={
+      cutout:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="4"/></svg>',
+      layers:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+      svg:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><circle cx="11" cy="11" r="2"/></svg>',
+      upscale:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+      export:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>'
+    };
+    const mkBtn=(act,tipKey,ico,label,extraAttrs="")=>
+      `<button type="button" class="vbtn" data-act="${act}" data-vtip="${tipKey}" ${extraAttrs} ${hasImg?'':'disabled'}><span class="vbtn-row">${ico}<span>${label}</span></span></button>`;
     const btns=[];
-    if(meta.transparent) btns.push(`<button type="button" class="vbtn" data-act="visionCutout" ${hasImg?'':'disabled'} title="Lift subject onto transparent RGBA PNG (--transparent)">Cutout RGBA</button>`);
-    if(meta.transparent) btns.push(`<button type="button" class="vbtn" data-act="visionLayers" ${hasImg?'':'disabled'} title="Decompose scene into inpainted background + transparent RGBA layers">Split Layers</button>`);
-    if(meta.svgLayering) btns.push(`<button type="button" class="vbtn" data-act="visionSvg" ${hasImg?'':'disabled'} title="Convert canvas to editable layered SVG with live text (--svg)">Export SVG</button>`);
+    if(meta.transparent) btns.push(mkBtn("visionCutout","cutout",icons.cutout,"Cutout"));
+    if(meta.transparent) btns.push(mkBtn("visionLayers","layers",icons.layers,"Split layers"));
+    if(meta.svgLayering) btns.push(mkBtn("visionSvg","svg",icons.svg,"Vector SVG"));
     const ups=meta.upscaleResolutions||[];
-    if(ups.includes("2K")) btns.push(`<button type="button" class="vbtn" data-act="visionUpscale" data-res="2K" ${hasImg?'':'disabled'} title="Direct 2K upscale (0 thinking tokens)">Upscale 2K</button>`);
-    if(ups.includes("4K")) btns.push(`<button type="button" class="vbtn" data-act="visionUpscale" data-res="4K" ${hasImg?'':'disabled'} title="Direct 4K upscale (0 thinking tokens)">Upscale 4K</button>`);
-    if(hasImg && S.items.length<2) btns.push(`<button type="button" class="vbtn" data-act="exportCanvas" title="Download current canvas as PNG ($0)">⬇ Export PNG</button>`);
+    if(ups.includes("2K")) btns.push(mkBtn("visionUpscale","upscale2k",icons.upscale,"Upscale 2K",'data-res="2K"'));
+    if(ups.includes("4K")) btns.push(mkBtn("visionUpscale","upscale4k",icons.upscale,"Upscale 4K",'data-res="4K"'));
     if(!btns.length){ bar.hidden=true; bar.innerHTML=""; return; }
     bar.hidden=false;
     bar.className="visionbar";
-    bar.innerHTML=`<span style="font-size:10px;color:var(--sub);text-transform:uppercase;letter-spacing:.6px;font-weight:600">Vision</span>${btns.join("")}`;
+    bar.innerHTML=`<span class="barlbl">Vision</span>${btns.join("")}<span style="flex:1"></span><button type="button" class="microbtn" data-act="exportCanvas" data-vtip="export" ${hasImg?'':'disabled'} style="height:26px;padding:0 8px;font-size:11px">PNG</button>`;
   }
   function renderPrompt(){
     const starters=(BOOT.promptStarters||[]).map((p,i)=>{
       const active=S.prompt.startsWith(p.prompt);
-      return `<button class="promptchip ${active?'on':''}" data-act="promptStarter" data-idx="${i}" title="Use this prompt starter" style="background:var(--btn);border:1px solid var(--btnb);color:var(--text);padding:4px 10px;border-radius:999px;font-size:11px;cursor:pointer">${esc(p.label)}</button>`;
+      return `<button class="promptchip ${active?'on':''}" data-act="promptStarter" data-idx="${i}" title="Use this prompt starter">${esc(p.label)}</button>`;
     }).join("");
     const defaultActive=S.prompt===BOOT.defaultPrompt;
     const exActive=Boolean(S.exampleBefore&&S.exampleAfter);
-    const exBtnLabel=exActive?"✓ 1-shot pair active":(S.exampleOpen?"▴ 1-shot pair":"▸ 1-shot pair");
+    const exBtnLabel=exActive?"✓ Before → After active":(S.exampleOpen?"▴ Before → After":"▸ Before → After");
     const exSlot=(side,val)=>{
       const filled=Boolean(val);
       return `<label class="exslot ${filled?'filled':''}" data-ex-drop="${side}" title="Click to choose or drop a raster image as ${side}">${filled?`<img src="${esc(val)}"><span style="font-size:10px">${side}</span>`:`<strong>${side}</strong><span>drop or click</span>`}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-act="exFile" data-side="${side}" style="display:none"></label>`;
     };
     const exDrawer=S.exampleOpen?`<div class="exdrawer">${exSlot("Before",S.exampleBefore)}<div style="display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;color:var(--sub)"><span>→</span>${(S.exampleBefore||S.exampleAfter)?'<button type="button" class="microbtn" data-act="clearExample">Clear</button>':''}</div>${exSlot("After",S.exampleAfter)}</div>`:"";
     $("promptbox").innerHTML = `
-      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><button data-act="togglePrompt" style="background:none;border:none;color:var(--sub);font-size:12px;cursor:pointer;padding:0;text-align:left;margin-right:4px">${S.promptExpanded?"▴ hide prompt":"▸ view or edit prompt"}</button><button type="button" class="promptchip ${exActive?'on':''}" data-act="toggleExample" title="Pass a completed Before → After image pair as a 1-shot visual example" style="background:var(--btn);border:1px solid var(--btnb);color:var(--text);padding:4px 10px;border-radius:999px;font-size:11px;cursor:pointer">${exBtnLabel}</button><span style="font-size:10px;color:var(--faint);text-transform:uppercase;letter-spacing:.5px">Start with</span>${starters}<button class="promptchip ${defaultActive?'on':''}" data-act="promptDefault" title="Restore the default annotation instructions" style="background:var(--btn);border:1px solid var(--btnb);color:var(--text);padding:4px 10px;border-radius:999px;font-size:11px;cursor:pointer">Default</button></div>
+      <div class="composer-top"><button data-act="togglePrompt" style="background:none;border:none;color:var(--sub);font-size:11.5px;font-weight:500;cursor:pointer;padding:0;text-align:left;margin-right:4px">${S.promptExpanded?"▴ Prompt":"▸ Prompt"}</button><button type="button" class="promptchip ${exActive?'on':''}" data-act="toggleExample" title="Pass a completed Before → After image pair as a 1-shot visual example">${exBtnLabel}</button>${starters}<button class="promptchip ${defaultActive?'on':''}" data-act="promptDefault" title="Restore the default annotation instructions">Default</button></div>
       ${exDrawer}
-      ${S.promptExpanded?`<textarea id="promptta" rows="5" spellcheck="false" placeholder="Describe the image you want…" style="background:var(--panel);border:1px solid var(--border);border-radius:12px;color:var(--text);font-size:13px;line-height:1.6;padding:9px 14px;font-family:inherit;width:100%;resize:vertical">${esc(S.prompt)}</textarea>`:""}`;
+      ${S.promptExpanded?`<textarea id="promptta" rows="3" spellcheck="false" placeholder="Describe what to generate or edit…">${esc(S.prompt)}</textarea>`:""}`;
     const ta = $("promptta");
     if (ta) ta.addEventListener("input", e=>{ S.prompt = e.target.value; updatePromptChipState(); });
     for(const slot of document.querySelectorAll("[data-ex-drop]")){
@@ -1254,7 +1514,7 @@ const BOOT = /*__BOOT__*/;
     const empty = !statusHtml && !done.length;
     const emptyMsg = S.trayScope==="all"
       ? (S.historyError?esc(S.historyError):"No generations yet.<br>Results save to ~/.genimg/generations/.")
-      : "Describe or draw, then hit ⚡ Generate.<br>Results appear here and save automatically.";
+      : "Sketch or add an image, then press Generate.<br>Outputs appear here and save automatically.";
     const body = empty
       ? `<div style="flex:1;border:1px dashed var(--btnb);border-radius:12px;display:flex;align-items:center;justify-content:center;padding:24px;font-size:13px;color:var(--faint);text-align:center;line-height:1.6">${emptyMsg}</div>`
       : statusHtml + doneHtml;
@@ -1479,7 +1739,7 @@ const BOOT = /*__BOOT__*/;
       ctx.setTransform(1,0,0,1,0,0); ctx.drawImage(maskOff,0,0);
     }
     const sel=S.items.find(it=>it.id===S.selectedId&&!it.hidden);
-    if(sel){ctx.setTransform(dpr*v.s,0,0,dpr*v.s,dpr*v.x,dpr*v.y);ctx.strokeStyle="#4CAF50";ctx.lineWidth=1.5/v.s;ctx.setLineDash([6/v.s,4/v.s]);ctx.strokeRect(sel.x,sel.y,sel.w,sel.h);ctx.setLineDash([]);ctx.setTransform(1,0,0,1,0,0);}
+    if(sel){const ac=(window.getComputedStyle&&$("app"))?getComputedStyle($("app")).getPropertyValue("--accent").trim():""; ctx.setTransform(dpr*v.s,0,0,dpr*v.s,dpr*v.x,dpr*v.y);ctx.strokeStyle=ac||"#2563eb";ctx.lineWidth=1.5/v.s;ctx.setLineDash([6/v.s,4/v.s]);ctx.strokeRect(sel.x,sel.y,sel.w,sel.h);ctx.setLineDash([]);ctx.setTransform(1,0,0,1,0,0);}
     if(sizeControlKey()!==S.sizeControlKey)renderTopbar();
     renderCost();  // aspect can change the OpenAI estimate and valid size points
   }
@@ -1753,7 +2013,28 @@ const BOOT = /*__BOOT__*/;
     else if(a==="open"){S.lightbox=t.dataset.url;renderOverlays();}
     else if(a==="tweak"){addImage(t.dataset.url);}
     else if(a==="retry"){retry(t.dataset.id);}
+    else if(a==="toggleTheme"){applyTheme(S.theme==="dark"?"light":"dark", true);}
   });
+  document.addEventListener("pointerover",(e)=>{
+    if(e.pointerType==="touch") return;
+    const btn=e.target&&e.target.closest&&e.target.closest("[data-vtip]");
+    if(btn&&btn!==vpopAnchor) scheduleVisionPop(btn,false);
+  });
+  document.addEventListener("pointerout",(e)=>{
+    const btn=e.target&&e.target.closest&&e.target.closest("[data-vtip]");
+    if(btn&&(!e.relatedTarget||!btn.contains(e.relatedTarget))) hideVisionPop();
+  });
+  document.addEventListener("focusin",(e)=>{
+    const btn=e.target&&e.target.closest&&e.target.closest("[data-vtip]");
+    if(!btn) return;
+    let kb=true; try{ kb=btn.matches(":focus-visible"); }catch(_){}
+    if(kb) scheduleVisionPop(btn,true);
+  });
+  document.addEventListener("focusout",(e)=>{
+    if(e.target&&e.target.closest&&e.target.closest("[data-vtip]")) hideVisionPop();
+  });
+  document.addEventListener("pointerdown",()=>{ hideVisionPop(); });
+  window.addEventListener("scroll",()=>{ if(vpopAnchor) hideVisionPop(); }, true);
   document.addEventListener("change",(e)=>{
     if(e.target.dataset&&e.target.dataset.act==="custom"){S.customColor=e.target.value;S.color=e.target.value;setTool("pen");}
     else if(e.target.dataset&&e.target.dataset.act==="exFile"){
@@ -1773,7 +2054,7 @@ const BOOT = /*__BOOT__*/;
     const tag=(e.target&&e.target.tagName)||""; if(tag==="TEXTAREA"||tag==="INPUT"||tag==="SELECT")return;
     if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="z"){e.preventDefault();undo();return;}
     if((e.key==="Delete"||e.key==="Backspace")&&S.selectedId!=null){e.preventDefault();S.items=S.items.filter(it=>it.id!==S.selectedId);S.selectedId=null;canvasRev++;renderToolbar();renderLayers();renderVisionBar();redraw();return;}
-    if(e.key==="Escape"){S.shortcutsOpen=false;S.lightbox=null;renderOverlays();return;}
+    if(e.key==="Escape"){S.shortcutsOpen=false;S.lightbox=null;hideVisionPop();renderOverlays();return;}
     if(e.metaKey||e.ctrlKey||e.altKey)return;
     const k=e.key.toLowerCase();
     if(e.key==="?"){S.shortcutsOpen=!S.shortcutsOpen;renderOverlays();}
@@ -1790,7 +2071,7 @@ const BOOT = /*__BOOT__*/;
     if(!files.length)return;
     e.preventDefault(); addFiles(files,null);
   });
-  window.addEventListener("resize",()=>{autoTray();sizeCanvas();});
+  window.addEventListener("resize",()=>{hideVisionPop();autoTray();sizeCanvas();});
   // The canvas lives only in this tab: warn before a reload or close discards it.
   window.addEventListener("beforeunload",(e)=>{ if(hasContent()){e.preventDefault();e.returnValue="";} });
 

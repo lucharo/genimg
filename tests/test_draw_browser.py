@@ -108,11 +108,13 @@ class StudioBrowserCase(unittest.TestCase):
     cls._playwright.stop()
 
   def open_studio(self, width: int, height: int, sources: list[Path] | None = None,
-                  scale: float = 1, auth: dict | None = None):
+                  scale: float = 1, auth: dict | None = None,
+                  default_model: str = "gdm:nb2", color_scheme: str = "light"):
     """Serve a Studio and open it at width x height CSS pixels; returns (studio, page)."""
-    studio, httpd = start_studio(self, sources, auth=auth)
+    studio, httpd = start_studio(self, sources, default_model=default_model, auth=auth)
     context = self.browser.new_context(viewport={"width": width, "height": height},
-                                       device_scale_factor=scale)
+                                       device_scale_factor=scale,
+                                       color_scheme=color_scheme)
     self.addCleanup(context.close)
     context.set_default_timeout(5000)  # a missing control fails in seconds, not Playwright's 30
     page = context.new_page()
@@ -373,6 +375,82 @@ class ModelNoteTests(StudioBrowserCase):
       "oai:gpt-image-2": "Run genimg setup",
       "gdm:nb2": None,  # "not probed yet" is bookkeeping, not a caveat
     })
+
+
+class ThemeToggleTests(StudioBrowserCase):
+  """Light/Dark theme toggle respects OS default and persists user overrides across reloads."""
+
+  def test_theme_toggle_switches_and_persists_across_reload(self) -> None:
+    _, page = self.open_studio(1280, 800, color_scheme="light")
+    theme = lambda: page.evaluate("document.documentElement.getAttribute('data-theme')")
+    btn = page.locator('[data-act="toggleTheme"]')
+
+    self.assertEqual(theme(), "light")
+    self.assertEqual(btn.get_attribute("aria-label"), "Switch to dark theme")
+
+    btn.click()
+    self.assertEqual(theme(), "dark")
+    self.assertEqual(btn.get_attribute("aria-label"), "Switch to light theme")
+
+    page.reload()
+    page.wait_for_selector("#generateBtn")
+    self.assertEqual(theme(), "dark")
+
+    btn.click()
+    self.assertEqual(theme(), "light")
+
+  def test_defaults_to_dark_when_os_prefers_dark(self) -> None:
+    _, page = self.open_studio(1280, 800, color_scheme="dark")
+    self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-theme')"), "dark")
+
+
+class VisionPopoverTests(StudioBrowserCase):
+  """Delayed visual Before -> After hover & focus cards on Vision buttons and Mask brush."""
+
+  def test_hover_and_keyboard_focus_show_clamped_preview_and_dismiss_cleanly(self) -> None:
+    source = write_source_png(Path(tempfile.mkdtemp()))
+    _, page = self.open_studio(1440, 900, [source], default_model="gdm:nb3")
+    page.click('[data-act="srcLoad"]')
+    page.wait_for_selector("#hint", state="hidden")
+
+    # 1. Hover Cutout -> popover appears after the delay, carries SVG art, links aria-describedby,
+    #    and stays clamped within the viewport.
+    cutout = page.locator('[data-vtip="cutout"]')
+    cutout.hover()
+    pop = page.locator("#visionPop")
+    pop.wait_for(state="visible")
+    box = pop.bounding_box()
+    self.assertEqual(cutout.get_attribute("aria-describedby"), "visionPop")
+    self.assertIn("Transparent cutout", pop.inner_text())
+    self.assertGreater(pop.locator("svg").count(), 0)
+    self.assertGreaterEqual(box["x"], 0)
+    self.assertGreaterEqual(box["y"], 0)
+    self.assertLessEqual(box["x"] + box["width"], 1440)
+    self.assertLessEqual(box["y"] + box["height"], 900)
+
+    # 2. Moving pointer away hides the popover and clears aria-describedby.
+    page.locator("#cv").hover()
+    pop.wait_for(state="detached")
+    self.assertIsNone(cutout.get_attribute("aria-describedby"))
+
+    # 3. Mask brush button also exposes its visual Before -> After preview card.
+    page.locator('[data-vtip="mask"]').hover()
+    pop.wait_for(state="visible")
+    self.assertIn("Binary mask brush (M)", pop.inner_text())
+
+    # 4. Escape dismisses the popover immediately.
+    page.keyboard.press("Escape")
+    pop.wait_for(state="detached")
+
+    # 5. Keyboard Tab focus onto a Vision button shows its card; mouse click keeps it dismissed.
+    layers = page.locator('[data-vtip="layers"]')
+    layers.focus()
+    # Dispatch keyboard navigation so :focus-visible activates on the Split layers button.
+    page.keyboard.press("Tab")
+    pop.wait_for(state="visible")
+    self.assertIn("Editable layered SVG", pop.inner_text())
+    page.locator('[data-vtip="mask"]').click()
+    pop.wait_for(state="detached")
 
 
 if __name__ == "__main__":
