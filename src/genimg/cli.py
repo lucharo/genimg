@@ -455,6 +455,8 @@ def _run(
     return
 
   t0 = time.time()
+  # Path helpers only plan; the folder is made here, once the run is real (a dry run writes nothing).
+  out_path.parent.mkdir(parents=True, exist_ok=True)
 
   req = GenerateRequest(
     prompt=prompt, output=out_path, model=resolved,
@@ -1314,7 +1316,8 @@ def _echo_json(payload) -> None:
 
 
 # Image types any provider may take; a provider narrows this with Capabilities.input_exts.
-_INPUT_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif"})
+_INPUT_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif",
+                               ".bmp", ".tif", ".tiff"})
 
 
 def _check_input_image(p: Path, *, is_ref: bool) -> None:

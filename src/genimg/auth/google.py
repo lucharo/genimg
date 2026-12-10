@@ -206,7 +206,7 @@ class GoogleVertexADC(_VertexBase):
     gcloud ADC. Hide the SA vars during construction so the explicit ADC choice wins."""
     if not self.detect():
       raise RuntimeError(f"{self.source}: no gcloud ADC token. Run `gcloud auth application-default login`.")
-    hidden = {k: os.environ.pop(k, None) for k in _SA_VARS}
+    hidden = {k: os.environ.pop(k, None) for k in (*_SA_VARS, *_LEGACY_SA_VARS)}
     try:
       return self._client(project, region, use_gcloud=True)
     finally:

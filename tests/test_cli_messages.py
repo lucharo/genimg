@@ -151,7 +151,7 @@ class InputPathTests(unittest.TestCase):
       cases = {
         ("-i", td): f"error: input is not a file: {td}. Pass image files, not folders.",
         ("-i", str(page)): f"error: input is not an image: {page} "
-                           "(images are .gif, .heic, .heif, .jpeg, .jpg, .png, .webp).",
+                           "(images are .bmp, .gif, .heic, .heif, .jpeg, .jpg, .png, .tif, .tiff, .webp).",
         (td,): f"error: input is not a file: {td}. Pass image files, not folders.",
       }
       for args, expected in cases.items():
@@ -244,6 +244,41 @@ class DryRunPlanTests(unittest.TestCase):
                                            'and each later take gets the next delta. Try -n 4 --deltas "…".')
 
 
+class RealRunTests(unittest.TestCase):
+  def test_a_real_run_creates_the_output_folder_before_the_provider_writes(self) -> None:
+    with tempfile.TemporaryDirectory() as td:
+      gen_dir = Path(td) / "generations"
+      seen = []
+
+      def fake_generate(req, **kwargs):
+        seen.append(req.output.parent.is_dir())
+        raise RuntimeError("stop after the check")
+
+      with patch.object(cli.config, "load", return_value={}), \
+           patch.object(cli.auth_resolve, "info", return_value=_READY), \
+           patch.object(metadata, "GEN_DIR", gen_dir), \
+           patch.object(cli, "run_generate", side_effect=fake_generate):
+        result = CliRunner().invoke(cli._app, ["a fox", "-m", "gdm:nb2", "-n", "2", "--mode", "batch"])
+
+    self.assertEqual(result.exit_code, 2, result.output)
+    self.assertEqual(seen, [True])
+
+  def test_project_flag_reaches_the_gemini_client(self) -> None:
+    from genimg import generate
+    from genimg.interfaces import GenerateRequest
+    calls = []
+
+    def fake_client(**kwargs):
+      calls.append(kwargs["project"])
+      raise RuntimeError("stop before any request")
+
+    req = GenerateRequest(prompt="a fox", output=Path("fox.png"), model="gdm:nb2", project="proj-b")
+    with patch("genimg.providers.google.get_client", side_effect=fake_client), \
+         self.assertRaisesRegex(RuntimeError, "stop before any request"):
+      generate.generate(req)
+    self.assertEqual(calls, ["proj-b"])
+
+
 class DrawCommandTests(unittest.TestCase):
   def _draw(self, *args: str):
     with patch.object(cli.config, "load", return_value={}), \
@@ -285,6 +320,19 @@ class GoogleCredentialHintTests(unittest.TestCase):
       info = resolve.info("google", cfg={})
     self.assertEqual(info.hint, "No google auth detected. Run `genimg setup` or set "
                                 "GEMINI_API_KEY / GOOGLE_API_KEY / GOOGLE_APPLICATION_CREDENTIALS.")
+
+  def test_adc_hides_the_legacy_credential_variable_while_building_its_client(self) -> None:
+    os.environ["CLAUDE_GCP_CRED"] = "/tmp/sa.json"
+    seen = []
+
+    def fake_genai_client(**kwargs):
+      seen.append((os.environ.get("CLAUDE_GCP_CRED"), kwargs["project"]))
+
+    with patch.object(ag, "adc_token_present", return_value=True), \
+         patch.object(ag.genai, "Client", side_effect=fake_genai_client):
+      ag.GoogleVertexADC({"project": "gcloud-project"}).client()
+    self.assertEqual(seen, [(None, "gcloud-project")])
+    self.assertEqual(os.environ["CLAUDE_GCP_CRED"], "/tmp/sa.json")
 
   def test_the_legacy_credential_variable_is_still_read(self) -> None:
     os.environ["CLAUDE_GCP_CRED"] = "/tmp/sa.json"

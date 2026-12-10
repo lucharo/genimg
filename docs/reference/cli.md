@@ -38,7 +38,8 @@ genimg "PROMPT" [REF_PATHS...] [OPTIONS]
 - Model aliases and option values match whatever the case: `-m OAI:GI2 -r 2k -q HIGH` works.
 - An unknown model fails at once, with the nearest alias. A provider model id genimg's registry does
   not list (`gpt-image-2.5`) is sent as-is, with a note naming the nearest alias.
-- `--input` and `REF_PATHS` must be image files (`.png .jpg .jpeg .webp .gif .heic .heif`); a folder
+- `--input` and `REF_PATHS` must be image files (`.png .jpg .jpeg .webp .gif .heic .heif .bmp .tif
+  .tiff`; OpenAI takes fewer); a folder
   or another file type fails before any call.
 - A flag the model cannot use fails before any API call, even with `--dry-run`.
   [Model-specific options](model-options.md) lists each family's flags.
