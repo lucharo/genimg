@@ -39,13 +39,14 @@ commit `3293483`) across six prompts at 1024×1024, 12 steps, seed 7, alongside 
 
 <!-- Chart regenerates with `uv run scripts/local_models_chart.py`. -->
 
-![Time per 1024x1024 image across H100, hosted Nano Banana 3, and 48 GB M4 Pro MacBook. H100 runs take 3.1 to 8.1 seconds, hosted Nano Banana 3 takes 11.5 seconds, and M4 Pro MLX 4-bit takes 182 to 217 seconds.](../assets/charts/local-models-speed-light.svg#only-light)
-![Time per 1024x1024 image across H100, hosted Nano Banana 3, and 48 GB M4 Pro MacBook. H100 runs take 3.1 to 8.1 seconds, hosted Nano Banana 3 takes 11.5 seconds, and M4 Pro MLX 4-bit takes 182 to 217 seconds.](../assets/charts/local-models-speed-dark.svg#only-dark)
+![Time per 1024x1024 image across H100, hosted Nano Banana 3, and 48 GB M4 Pro MacBook. H100 runs take 3.1 to 8.1 seconds, hosted Nano Banana 3 takes 11.5 seconds, M4 Pro MLX 4-bit takes 182 to 217 seconds, and M4 Pro stable-diffusion.cpp Q4_K takes 509 seconds.](../assets/charts/local-models-speed-light.svg#only-light)
+![Time per 1024x1024 image across H100, hosted Nano Banana 3, and 48 GB M4 Pro MacBook. H100 runs take 3.1 to 8.1 seconds, hosted Nano Banana 3 takes 11.5 seconds, M4 Pro MLX 4-bit takes 182 to 217 seconds, and M4 Pro stable-diffusion.cpp Q4_K takes 509 seconds.](../assets/charts/local-models-speed-dark.svg#only-dark)
 
-All Ideogram 4.6 dev runs used 1024×1024, 12 steps, and seed 7 across the same six prompts; hosted
-Nano Banana 3 (`gdm:nb3`) used the same prompts at 1K (`1:1`) with provider defaults.
+All Ideogram 4.6 dev runs used 1024×1024, 12 steps, and seed 7 across the same six prompts (two
+short prompts for `stable-diffusion.cpp` on the M4 Pro); hosted Nano Banana 3 (`gdm:nb3`) used the
+same six prompts at 1K (`1:1`) with provider defaults.
 
-| Hardware & runtime | Weights (transformer + encoder) | Seconds / image (short / rewritten) | Peak GPU memory |
+| Hardware & runtime | Weights (transformer + encoder) | Seconds / image (short / rewritten) | Peak memory |
 | --- | --- | --- | --- |
 | H100 80 GB, `stable-diffusion.cpp` (`sd-server`) | BF16 + BF16 | 3.1 / 3.7 | 35.6 GiB |
 | H100 80 GB, `diffusers` | BF16 + BF16 | 3.1–4.5 / 4.1 | 35.4 GiB (36.7 GiB rewritten) |
@@ -54,17 +55,20 @@ Nano Banana 3 (`gdm:nb3`) used the same prompts at 1K (`1:1`) with provider defa
 | H100 80 GB, `stable-diffusion.cpp` (`sd-server`) | Q4_K + Q4_K | 6.4 / 7.6 | 13.0 GiB |
 | H100 80 GB, MLX (CUDA) | 4-bit + precomputed embeds[^mlx-enc] | 8.1 / 9.7 | 20.8–21.2 GiB |
 | 48 GB M4 Pro MacBook, MLX (Metal) | 4-bit + precomputed embeds[^mlx-enc] | 182 / 217 | 14.4–15.1 GiB |
-| 48 GB M4 Pro MacBook, `stable-diffusion.cpp` (Metal) | Q4_K + Q4_K | *(measuring)* | *(measuring)* |
+| 48 GB M4 Pro MacBook, `stable-diffusion.cpp` (Metal) | Q4_K + Q4_K | 509[^sdcpp-mac] / not measured | 9.8 GiB |
 | Hosted, Nano Banana 3 (`gdm:nb3`, reference) | hosted | 11.5 (~$0.04) | — |
 
 [^mlx-enc]: The MLX runs above precomputed BF16 prompt embeddings to isolate diffusion speed and memory. Loading the 4-bit text encoder on-device alongside the transformer took 8.1 s (short) / 9.8 s (rewritten) at 25.5–25.6 GiB peak on the H100, and adds extra memory and latency on Apple Silicon.
+[^sdcpp-mac]: Mean of two timed short prompts (522 s and 496 s; about 41 s/step) with the `Q4_K` transformer, `Q4_K` text encoder, and VAE all loaded on Metal (5-minute system load 24–31). Peak memory is the server's peak memory footprint from `/usr/bin/time -l` (max RSS 9.7 GiB).
 
 - **On an H100, `sd-server` at BF16 is the fastest route**, beating both `diffusers` and 4-bit MLX.
   Quantised GGUFs trade speed for memory (cutting peak VRAM from 35.6 GiB to 13.0 GiB). Reference
   edits through `/v1/images/edits` take about 4 s per image.
-- **On the M4 Pro, diffusion is GPU-bound.** Three interleaved rounds (raw, rewritten, raw repeat)
-  agreed within 3.6% with bit-identical outputs, so the ~3-minute floor is the hardware, not
-  background load.
+- **On the M4 Pro, MLX is faster while `stable-diffusion.cpp` uses less memory.** Three interleaved
+  MLX rounds (raw, rewritten, raw repeat) agreed within 3.6% with bit-identical outputs, so the
+  ~3-minute floor is the hardware, not background load. `stable-diffusion.cpp` (`Q4_K` on Metal)
+  was 2.8× slower at 509 s (~8.5 minutes per image, ~41 s/step), but peaked at 9.8 GiB — 4.6 GiB
+  less than MLX even with the `Q4_K` text encoder loaded live on Metal.
 
 ## Quality
 
@@ -124,7 +128,8 @@ uv pip install --python .venv/bin/python \
 ```
 
 See the [mflux repository](https://github.com/felix-ab/mflux/tree/ideogram-4.6) for generation
-flags and quantisation commands.
+flags and quantisation commands. `stable-diffusion.cpp` also builds with Metal (`-DSD_METAL=ON`)
+and fits under 10 GiB with `Q4_K` weights, at roughly 8.5 minutes per 1024×1024 image.
 
 ## Where genimg stands
 

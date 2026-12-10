@@ -37,7 +37,6 @@ THEMES = {
     "hosted_edge": "#8f2f12",
     "mac_fill": "#e5dfd3",
     "mac_edge": "#3d3832",
-    "pending_edge": "#6f6d67",
   },
   "dark": {
     "surface": "#1c1917",
@@ -52,7 +51,6 @@ THEMES = {
     "hosted_edge": "#ffad85",
     "mac_fill": "#36312d",
     "mac_edge": "#d8d1c5",
-    "pending_edge": "#9a988f",
   },
 }
 
@@ -60,14 +58,16 @@ THEMES = {
 @dataclass(frozen=True)
 class Row:
   label: str
-  seconds: float | None
+  seconds: float
   annotation: str
-  kind: str  # "h100" | "hosted" | "mac" | "pending"
+  kind: str  # "h100" | "hosted" | "mac"
 
 
 # Measured on 1024x1024, 12 steps, seed 7 (short prompts unless noted).
 # Diffusers BF16 steady-state range across prompts 2-6 is 3.1-4.5 s (mean 3.7 s;
 # rewritten prompts mean 4.1 s).
+# M4 Pro stable-diffusion.cpp (Q4_K) is the mean of 2 timed short prompts
+# (522.5 s, 496.4 s) at 9.8 GiB peak memory footprint (/usr/bin/time -l).
 ROWS: list[Row] = [
   Row("H100 · stable-diffusion.cpp (BF16)", 3.1, "3.1 s  (35.6 GiB)", "h100"),
   Row("H100 · diffusers (BF16)", 3.7, "3.1–4.5 s  (35.4 GiB)", "h100"),
@@ -76,10 +76,10 @@ ROWS: list[Row] = [
   Row("Hosted · Nano Banana 3 (gdm:nb3)", 11.5, "11.5 s  (~$0.04)", "hosted"),
   Row("M4 Pro · MLX 4-bit (short prompts)", 181.6, "182 s  (14.4 GiB)", "mac"),
   Row("M4 Pro · MLX 4-bit (rewritten prompts)", 216.6, "217 s  (15.1 GiB)", "mac"),
-  Row("M4 Pro · stable-diffusion.cpp (Q4_K)", None, "(measuring)", "pending"),
+  Row("M4 Pro · stable-diffusion.cpp (Q4_K)", 509.4, "509 s  (9.8 GiB)", "mac"),
 ]
 
-HATCH = {"h100": "///", "hosted": "", "mac": "..", "pending": ""}
+HATCH = {"h100": "///", "hosted": "", "mac": ".."}
 
 
 def draw(theme: str) -> Path:
@@ -100,59 +100,35 @@ def draw(theme: str) -> Path:
   bar_height = 0.62
 
   for y, row in zip(y_positions, rows):
-    if row.seconds is None:
-      # Pending row: hollow dashed placeholder bar so the row stands out cleanly.
-      ax.barh(
-        y,
-        24,
-        height=bar_height,
-        facecolor="none",
-        edgecolor=t["pending_edge"],
-        linewidth=1.2,
-        linestyle="--",
-        zorder=3,
-      )
-      ax.text(
-        29,
-        y,
-        row.annotation,
-        va="center",
-        ha="left",
-        fontsize=9.5,
-        style="italic",
-        color=t["muted"],
-        zorder=4,
-      )
-    else:
-      fill = t[f"{row.kind}_fill"]
-      edge = t[f"{row.kind}_edge"]
-      ax.barh(
-        y,
-        row.seconds,
-        height=bar_height,
-        facecolor=fill,
-        edgecolor=edge,
-        linewidth=1.1,
-        hatch=HATCH[row.kind],
-        zorder=3,
-      )
-      ax.text(
-        row.seconds + 4.5,
-        y,
-        row.annotation,
-        va="center",
-        ha="left",
-        fontsize=9.5,
-        fontweight="bold" if row.kind == "hosted" else "normal",
-        color=t["ink"],
-        zorder=4,
-      )
+    fill = t[f"{row.kind}_fill"]
+    edge = t[f"{row.kind}_edge"]
+    ax.barh(
+      y,
+      row.seconds,
+      height=bar_height,
+      facecolor=fill,
+      edgecolor=edge,
+      linewidth=1.1,
+      hatch=HATCH[row.kind],
+      zorder=3,
+    )
+    ax.text(
+      row.seconds + 10,
+      y,
+      row.annotation,
+      va="center",
+      ha="left",
+      fontsize=9.5,
+      fontweight="bold" if row.kind == "hosted" else "normal",
+      color=t["ink"],
+      zorder=4,
+    )
 
   ax.set_yticks(y_positions)
   ax.set_yticklabels([r.label for r in rows], fontsize=9.5, color=t["ink"])
-  ax.set_xlim(0, 315)
-  ax.set_xticks([0, 50, 100, 150, 200, 250])
-  ax.set_xticklabels(["0 s", "50 s", "100 s", "150 s", "200 s", "250 s"])
+  ax.set_xlim(0, 680)
+  ax.set_xticks([0, 100, 200, 300, 400, 500, 600])
+  ax.set_xticklabels(["0 s", "100 s", "200 s", "300 s", "400 s", "500 s", "600 s"])
   ax.grid(True, axis="x", color=t["grid"], linewidth=0.8)
   ax.set_axisbelow(True)
   for side in ("top", "right"):
@@ -177,7 +153,7 @@ def draw(theme: str) -> Path:
   fig.text(
     0.02,
     0.96,
-    "An H100 serves Ideogram 4.6 dev in seconds; an M4 Pro takes over 3 minutes",
+    "An H100 serves Ideogram 4.6 dev in seconds; an M4 Pro takes 3 to 8.5 minutes",
     fontsize=12,
     fontweight="bold",
     color=t["ink"],
@@ -187,7 +163,7 @@ def draw(theme: str) -> Path:
   fig.text(
     0.02,
     0.905,
-    "Short prompts unless noted · peak GPU memory in brackets · prompt rewrite adds ~58 s on an H100",
+    "Short prompts unless noted · peak memory in brackets · prompt rewrite adds ~58 s on an H100",
     fontsize=9,
     color=t["muted"],
     ha="left",
@@ -198,19 +174,18 @@ def draw(theme: str) -> Path:
     Patch(facecolor=t["h100_fill"], edgecolor=t["h100_edge"], hatch="///", label="H100 80 GB GPU"),
     Patch(facecolor=t["hosted_fill"], edgecolor=t["hosted_edge"], label="Hosted API"),
     Patch(facecolor=t["mac_fill"], edgecolor=t["mac_edge"], hatch="..", label="48 GB M4 Pro MacBook"),
-    Patch(facecolor="none", edgecolor=t["pending_edge"], linestyle="--", label="Pending measurement"),
   ]
   ax.legend(
     handles=handles,
     loc="lower right",
     bbox_to_anchor=(1.0, 1.01),
-    ncol=4,
+    ncol=3,
     frameon=False,
     fontsize=8.5,
     labelcolor=t["ink2"],
     handlelength=1.6,
     handletextpad=0.5,
-    columnspacing=1.1,
+    columnspacing=1.2,
   )
 
   fig.subplots_adjust(left=0.39, right=0.98, top=0.80, bottom=0.14)
