@@ -535,10 +535,6 @@ def _run(
     raise typer.Exit(2)
 
   elapsed = time.time() - t0
-  for p in result.paths:
-    ui.print(f"  [green]wrote[/green] {p} [dim]({p.stat().st_size:,}B)[/dim]", soft_wrap=True)
-  for err in result.errors:
-    note.print(f"  [yellow]skipped[/yellow] {_rich_escape(err)}", soft_wrap=True)
 
   # On partial success paths is compacted — realign per-generation deltas by the
   # surviving original indices, or image #3 would inherit failed #2's delta.
@@ -557,6 +553,12 @@ def _run(
   )
   metadata.embed_into_images(meta)
   meta_path = metadata.save(meta, gen_id)
+
+  # Print sizes after PNG metadata embedding so the reported byte count matches the file on disk.
+  for p in result.paths:
+    ui.print(f"  [green]wrote[/green] {p} [dim]({p.stat().st_size:,}B)[/dim]", soft_wrap=True)
+  for err in result.errors:
+    note.print(f"  [yellow]skipped[/yellow] {_rich_escape(err)}", soft_wrap=True)
 
   written_grid: Path | None = None
   if grid and len(result.paths) > 1:
@@ -606,7 +608,9 @@ def _run(
 
 
 def _print_provenance(meta: dict, out: Console) -> None:
-  out.print(f"  reported generator: {provenance.describe(meta.get('outputs', []))} (C2PA, unverified)", markup=False)
+  outputs = meta.get("outputs", [])
+  if provenance.has_manifest(outputs):
+    out.print(f"  reported generator: {provenance.describe(outputs)} (C2PA, unverified)", markup=False)
   billing = cost.billing_label(meta)
   if billing == "self-hosted":
     out.print("  billing: self-hosted (no API cost)", markup=False)
@@ -819,7 +823,7 @@ def setup_cmd(
 
 @_app.command("auth", help="Show auth status for every provider and profile.")
 def auth_cmd(
-  check: Annotated[bool, typer.Option("--check", help="Run a tiny live generation probe per provider (Codex: login only).")] = False,
+  check: Annotated[bool, typer.Option("--check", help="Run a tiny live generation probe per provider (Codex: login only; self-hosted server: /v1/models).")] = False,
   json_out: Annotated[bool, typer.Option("--json", help="Emit JSON instead of a Rich table (agent-friendly).")] = False,
   modes: Annotated[bool, typer.Option("--modes", help="List every auth mode and the env vars it auto-detects.")] = False,
 ):
@@ -834,6 +838,33 @@ def auth_cmd(
   infos = auth_resolve.all_info()
   rows = [(p, infos[p.name], [s for name, s in statuses if name == p.name])
           for p in providers.all_providers()]
+
+  # On `--check`, probe dynamic (self-hosted server) endpoints via `/v1/models` (free) before
+  # rendering the table so a stopped server reads as not ready rather than ready.
+  preflight_probes: dict[str, tuple[str, object]] = {}
+  if check and not json_out:
+    checked_rows = []
+    for p, info, cohort in rows:
+      if p.dynamic_models and info.ok:
+        model_id, region = p.probe_default()
+        try:
+          probe_res = p.make(auth_resolve.resolve(p.name)).probe(model_id, region)
+          preflight_probes[p.name] = (model_id, probe_res)
+          if probe_res.status not in ("listed", "ready", "working"):
+            info = auth_resolve.AuthInfo(
+              mode=info.mode, source=info.source, endpoint=info.endpoint,
+              credential=info.credential, ok=False, profile=info.profile,
+              hint=probe_res.detail or f"server probe failed ({probe_res.status})",
+            )
+        except RuntimeError as e:
+          preflight_probes[p.name] = (model_id, e)
+          info = auth_resolve.AuthInfo(
+            mode=info.mode, source=info.source, endpoint=info.endpoint,
+            credential=info.credential, ok=False, profile=info.profile,
+            hint=str(e),
+          )
+      checked_rows.append((p, info, cohort))
+    rows = checked_rows
 
   if json_out:
     # A runtime-selected (Codex) or dynamic (server) provider has no static model list to count.
@@ -881,12 +912,17 @@ def auth_cmd(
   if check:
     console.print("\n[dim]live probe...[/dim]")
     for p, info, _ in rows:
-      model_id, region = p.probe_default()
-      try:
-        r = p.make(auth_resolve.resolve(p.name) if info.ok else None).probe(model_id, region)
-        status = _color_status(r.status)
-      except RuntimeError as e:
-        status = f"[red]{_rich_escape(str(e))}[/red]"
+      if p.name in preflight_probes:
+        model_id, outcome = preflight_probes[p.name]
+        status = (f"[red]{_rich_escape(str(outcome))}[/red]" if isinstance(outcome, Exception)
+                  else _color_status(outcome.status))
+      else:
+        model_id, region = p.probe_default()
+        try:
+          r = p.make(auth_resolve.resolve(p.name) if info.ok else None).probe(model_id, region)
+          status = _color_status(r.status)
+        except RuntimeError as e:
+          status = f"[red]{_rich_escape(str(e))}[/red]"
       note = (" (login only)" if p.runtime_selects_model
               else " (/v1/models)" if p.dynamic_models else "")
       console.print(f"  {p.name} → {model_id:<24} {status}{note}")
@@ -1201,9 +1237,6 @@ def upscale_cmd(
     raise typer.Exit(2)
 
   elapsed = time.time() - t0
-  for p in result.paths:
-    console.print(f"  [green]wrote[/green] {p} [dim]({p.stat().st_size:,}B)[/dim]", soft_wrap=True)
-
   meta = metadata.build(
     gen_id=gen_id, prompt=f"[upscale {resolution}]", alias=alias, spec=spec, paths=result.paths,
     n=len(paths), cost_usd=est_cost, input=paths[0], refs=paths[1:],
@@ -1213,6 +1246,8 @@ def upscale_cmd(
   )
   metadata.embed_into_images(meta)
   meta_path = metadata.save(meta, gen_id)
+  for p in result.paths:
+    console.print(f"  [green]wrote[/green] {p} [dim]({p.stat().st_size:,}B)[/dim]", soft_wrap=True)
   console.print(
     f"  [dim]cost {cost.format_recorded(meta)}  •  {elapsed:.1f}s  •  meta {meta_path}[/dim]",
     soft_wrap=True,

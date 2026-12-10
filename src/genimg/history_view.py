@@ -424,14 +424,16 @@ class HistoryViewApp(App[None]):
     field("image", f"{item.output_label} (requested {entry.get('n', len(outputs))})")
     field("model", f"{alias} -> {model_id}")
     field("provider", entry.get("provider", "?"))
+    from . import provenance
+
     billing = cost.billing_label(entry)
     field("billing", billing)
+    if provenance.has_manifest(outputs):
+      field("reported generator", provenance.describe(outputs) + " (C2PA, unverified)")
     if billing == "self-hosted":
       field("cost", "self-hosted server (no API cost)")
     else:
       if "api_equivalent_cost" in entry:
-        from . import provenance
-        field("reported generator", provenance.describe(outputs) + " (C2PA, unverified)")
         field("theoretical API equivalent", cost.format_equivalent(entry["api_equivalent_cost"]) + " (rough, output only)")
       value, is_estimate = cost.recorded(entry)
       field("cost", f"{cost.format_usd(value)} ({'generation, estimate' if is_estimate and value is not None else 'generation'})")

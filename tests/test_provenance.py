@@ -137,3 +137,50 @@ def test_partial_unknown_cost_never_looks_like_complete_range():
   assert cost.sum_equivalents([{"usd_min": 0.01, "usd_max": 0.02}, {"usd_min": None, "usd_max": None}]) == {
     "usd_min": None, "usd_max": None, "priced_images": 1, "images": 2,
   }
+
+
+def test_absent_c2pa_omits_reported_generator_across_surfaces(monkeypatch, tmp_path):
+  from genimg import grid as grid_module
+  from genimg.history_view import HistoryImage, HistoryViewApp
+
+  plain = tmp_path / "plain.png"
+  Image.new("RGB", (8, 8), "blue").save(plain)
+  monkeypatch.setattr(metadata, "META_DIR", tmp_path / "meta")
+  monkeypatch.setattr(cli.config, "load", lambda: {})
+  monkeypatch.setattr(cli, "run_generate", lambda *a, **kw: GenerateResult(
+    paths=[plain], model_used="gpt-image-2"))
+
+  result = CliRunner().invoke(cli._app, ["a cube", "-m", "oai:gi2", "-o", str(plain)])
+  assert result.exit_code == 0, result.output
+  assert "reported generator" not in result.output
+
+  meta = history.load()[0][0]
+  grid_path, _ = grid_module.render([plain], tmp_path / "grid.html", meta=meta)
+  assert "reported generator" not in grid_path.read_text()
+
+  item = HistoryImage(generation=meta, generation_id=meta["id"], output_index=0, output_count=1, path=plain)
+  details = HistoryViewApp(entries=[meta])._format_details(item).plain
+  assert "reported generator" not in details
+
+
+def test_present_c2pa_keeps_reported_generator_across_surfaces(credentialled_png, sdk, monkeypatch, tmp_path):
+  from genimg import grid as grid_module
+  from genimg.history_view import HistoryImage, HistoryViewApp
+
+  monkeypatch.setattr(metadata, "META_DIR", tmp_path / "meta")
+  monkeypatch.setattr(cli.config, "load", lambda: {})
+  monkeypatch.setattr(cli, "run_generate", lambda *a, **kw: GenerateResult(
+    paths=[credentialled_png], model_used="codex:image"))
+
+  result = CliRunner().invoke(cli._app, ["a cube", "-m", "codex:image", "-o", str(credentialled_png)])
+  assert result.exit_code == 0, result.output
+  assert "reported generator: gpt-image 2.0 (C2PA, unverified)" in result.output
+
+  meta = history.load()[0][0]
+  grid_path, _ = grid_module.render([credentialled_png], tmp_path / "grid.html", meta=meta)
+  assert "reported generator" in grid_path.read_text()
+  assert "gpt-image 2.0 (C2PA, unverified)" in grid_path.read_text()
+
+  item = HistoryImage(generation=meta, generation_id=meta["id"], output_index=0, output_count=1, path=credentialled_png)
+  details = HistoryViewApp(entries=[meta])._format_details(item).plain
+  assert "reported generator: gpt-image 2.0 (C2PA, unverified)" in details

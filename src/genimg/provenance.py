@@ -80,6 +80,16 @@ def generators(output: dict[str, Any]) -> list[dict[str, Any]]:
   return agents
 
 
+def has_manifest(outputs: list[Any]) -> bool:
+  """True when at least one output carries an embedded C2PA manifest."""
+  return any(
+    isinstance(output, dict)
+    and isinstance(output.get("provenance"), dict)
+    and output["provenance"].get("status") == "present"
+    for output in outputs
+  )
+
+
 def describe(outputs: list[dict[str, Any]]) -> str:
   names = dict.fromkeys(
     " ".join(str(agent[k]) for k in ("name", "version") if agent.get(k))

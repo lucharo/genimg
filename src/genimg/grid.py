@@ -581,13 +581,15 @@ def _info_panel(meta: dict[str, Any] | None, cost: float | None, estimate: bool 
 
   meta = meta or {}
   model = " · ".join(str(v) for v in (meta.get("alias"), meta.get("model_id")) if v)
+  outputs = meta.get("outputs") or []
   billing = pricing.billing_label(meta) if meta else None
   show_equiv = "api_equivalent_cost" in meta and billing != "self-hosted"
+  show_reported = provenance.has_manifest(outputs)
   rows: list[tuple[str, Any, str]] = [
     ("model", model or None, ""),
     ("provider", meta.get("provider"), ""),
     ("billing", billing, ""),
-    ("reported generator", provenance.describe(meta["outputs"]) + " (C2PA, unverified)" if show_equiv else None, ""),
+    ("reported generator", provenance.describe(outputs) + " (C2PA, unverified)" if show_reported else None, ""),
     ("API equivalent", pricing.format_equivalent(meta["api_equivalent_cost"]) + " (theoretical, rough, output only)" if show_equiv else None, ""),
     ("edit input", Path(meta["input"]).name if meta.get("input") else None, ""),
   ]

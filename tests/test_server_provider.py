@@ -42,14 +42,16 @@ from genimg.providers import openai as openai_provider
 from genimg.providers import server as server_provider
 
 
-def _make_png_bytes(color: tuple[int, int, int] = (40, 120, 200), size: tuple[int, int] = (32, 32)) -> bytes:
+def _make_png_bytes(color: tuple[int, int, int] = (40, 120, 200), size: tuple[int, int] = (32, 32),
+                    *, compress_level: int = 6) -> bytes:
   buf = io.BytesIO()
-  Image.new("RGB", size, color).save(buf, format="PNG")
+  Image.new("RGB", size, color).save(buf, format="PNG", compress_level=compress_level)
   return buf.getvalue()
 
 
 _TINY_PNG = _make_png_bytes()
 _TINY_PNG_B64 = base64.b64encode(_TINY_PNG).decode("ascii")
+_VARIANT_COLORS = [(40, 120, 200), (200, 60, 40), (50, 180, 90), (180, 140, 30)]
 
 
 @dataclass
@@ -82,11 +84,13 @@ class StandInSDServer:
   """Threaded local HTTP server mimicking sd-server's OpenAI-compatible endpoints."""
 
   def __init__(self, *, models: list[str] | None = None, required_token: str | None = None,
-               force_error: tuple[int, Any] | None = None, response_mode: str = "b64_json") -> None:
+               force_error: tuple[int, Any] | None = None, response_mode: str = "b64_json",
+               compress_level: int = 6) -> None:
     self.models = ["sd-cpp-local"] if models is None else list(models)
     self.required_token = required_token
     self.force_error = force_error
     self.response_mode = response_mode
+    self.compress_level = compress_level
     self.requests: list[RecordedRequest] = []
     self._lock = threading.Lock()
     self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._make_handler())
@@ -109,12 +113,17 @@ class StandInSDServer:
         self.end_headers()
         self.wfile.write(encoded)
 
-      def _image_item(self) -> dict[str, str]:
+      def _image_items(self, count: int) -> list[dict[str, str]]:
         if outer.response_mode == "url":
-          return {"url": f"http://127.0.0.1:{outer.port}/files/generated.png"}
+          return [{"url": f"http://127.0.0.1:{outer.port}/files/generated.png"} for _ in range(count)]
         if outer.response_mode == "url_redirect":
-          return {"url": f"http://127.0.0.1:{outer.port}/files/redirect.png"}
-        return {"b64_json": _TINY_PNG_B64}
+          return [{"url": f"http://127.0.0.1:{outer.port}/files/redirect.png"} for _ in range(count)]
+        items = []
+        for idx in range(count):
+          color = _VARIANT_COLORS[idx % len(_VARIANT_COLORS)]
+          raw = _make_png_bytes(color, compress_level=outer.compress_level)
+          items.append({"b64_json": base64.b64encode(raw).decode("ascii")})
+        return items
 
       def _check_auth(self) -> bool:
         if not outer.required_token:
@@ -175,9 +184,10 @@ class StandInSDServer:
           if not str(prompt).strip() or prompt == "TRIGGER_400":
             self._send_json(400, {"error": "prompt required"})
             return
+          count = int((rec.json_body or {}).get("n") or 1)
           self._send_json(200, {
             "created": int(time.time()),
-            "data": [self._image_item()],
+            "data": self._image_items(count),
             "generation_info": "steps=12 cfg=1.0 seed=7",
           })
           return
@@ -189,9 +199,10 @@ class StandInSDServer:
           if not rec.file_parts:
             self._send_json(400, {"error": "image required"})
             return
+          count = int((rec.form_fields.get("n") or ["1"])[0])
           self._send_json(200, {
             "created": int(time.time()),
-            "data": [self._image_item()],
+            "data": self._image_items(count),
             "generation_info": "steps=12 cfg=1.0 edit=true",
           })
           return
@@ -302,6 +313,8 @@ def test_generation_end_to_end_against_stand_in_server(isolated_genimg, monkeypa
   assert "openai-organization" not in req.headers
   assert "Self-hosted server (no API cost)" in result.output
   assert "$0.00" not in result.output
+  # Self-hosted servers attach no C2PA manifest; never print `reported generator: unknown`.
+  assert "reported generator" not in result.output
 
   # Metadata records self-hosted billing, no API cost, and clean absence of usage.
   meta_files = list((isolated_genimg / "metadata").glob("*.json"))
@@ -676,7 +689,11 @@ def test_cost_history_and_grid_wording_for_self_hosted_runs(isolated_genimg):
     )
 
   assert gen.exit_code == 0, gen.output
-  assert len(srv.requests) == 2
+  # Plain -n 2 sends a single n=2 request so servers with a fixed seed produce distinct images.
+  assert len(srv.requests) == 1
+  assert srv.requests[0].json_body["n"] == 2
+  with Image.open(isolated_genimg / "pair_1.png") as im1, Image.open(isolated_genimg / "pair_2.png") as im2:
+    assert im1.getpixel((0, 0)) != im2.getpixel((0, 0))
 
   # `genimg cost` says self-hosted rather than showing $0.00 as if priced.
   cost_res = CliRunner().invoke(cli._app, ["cost"])
@@ -692,15 +709,16 @@ def test_cost_history_and_grid_wording_for_self_hosted_runs(isolated_genimg):
   assert "no API cost" in hist_res.output
   assert "$0.00" not in hist_res.output
 
-  # Grid HTML shows self-hosted server (no API cost), never a guessed dollar cost.
+  # Grid HTML shows self-hosted server (no API cost), never a guessed dollar cost or absent C2PA.
   grids = list((isolated_genimg / "grids").glob("*.html"))
   assert len(grids) == 1
   html = grids[0].read_text()
   assert "self-hosted server (no API cost)" in html
+  assert "reported generator" not in html
   assert "est. cost" not in html
   assert "$0.00" not in html
 
-  # Interactive history detail formatter shows self-hosted wording.
+  # Interactive history detail formatter shows self-hosted wording and omits absent C2PA.
   entries = history.recent(limit=5)
   assert len(entries) == 1
   item = HistoryImage(generation=entries[0], generation_id=entries[0]["id"],
@@ -708,7 +726,54 @@ def test_cost_history_and_grid_wording_for_self_hosted_runs(isolated_genimg):
   details = HistoryViewApp(entries=entries)._format_details(item).plain
   assert "billing: self-hosted" in details
   assert "cost: self-hosted server (no API cost)" in details
+  assert "reported generator" not in details
   assert "$0.00" not in details
+
+
+def test_multi_image_edit_sends_single_n_request_and_diverse_sends_separate_requests(isolated_genimg):
+  img_in = isolated_genimg / "in.png"
+  img_in.write_bytes(_make_png_bytes((10, 20, 30)))
+
+  with StandInSDServer() as srv:
+    _write_server_profile(srv.base_url)
+    edit_res = CliRunner().invoke(
+      cli._app, ["restyle", "-i", str(img_in), "-m", "server:sd-cpp-local",
+                 "-n", "2", "-o", str(isolated_genimg / "edit.png")],
+    )
+    assert edit_res.exit_code == 0, edit_res.output
+    assert len(srv.requests) == 1
+    assert srv.requests[0].path == "/v1/images/edits"
+    assert srv.requests[0].form_fields["n"] == ["2"]
+    with Image.open(isolated_genimg / "edit_1.png") as im1, Image.open(isolated_genimg / "edit_2.png") as im2:
+      assert im1.getpixel((0, 0)) != im2.getpixel((0, 0))
+
+    srv.requests.clear()
+    div_res = CliRunner().invoke(
+      cli._app, ["a fox", "-m", "server:sd-cpp-local", "-n", "2",
+                 "--deltas", "watercolor", "-o", str(isolated_genimg / "div.png")],
+    )
+    assert div_res.exit_code == 0, div_res.output
+    assert len(srv.requests) == 2
+    assert [r.json_body["n"] for r in srv.requests] == [1, 1]
+    assert srv.requests[0].json_body["prompt"] == "a fox"
+    assert "watercolor" in srv.requests[1].json_body["prompt"]
+
+
+def test_wrote_line_reports_final_on_disk_bytes_after_png_embedding(isolated_genimg):
+  # Uncompressed PNG from server shrinks significantly when Pillow re-saves with metadata chunks.
+  raw_uncompressed = _make_png_bytes(_VARIANT_COLORS[0], compress_level=0)
+  with StandInSDServer(compress_level=0) as srv:
+    _write_server_profile(srv.base_url)
+    out = isolated_genimg / "sized.png"
+    res = CliRunner().invoke(cli._app, ["a fox", "-m", "server:sd-cpp-local", "-o", str(out)])
+
+  assert res.exit_code == 0, res.output
+  disk_bytes = out.stat().st_size
+  assert disk_bytes != len(raw_uncompressed)
+  assert f"({disk_bytes:,}B)" in res.output
+  assert f"({len(raw_uncompressed):,}B)" not in res.output
+  saved_meta = json.loads(next((isolated_genimg / "metadata").glob("*.json")).read_text())
+  assert saved_meta["outputs"][0]["bytes"] == disk_bytes
 
 
 def test_auth_table_and_modes_include_server(isolated_genimg):
@@ -721,8 +786,45 @@ def test_auth_table_and_modes_include_server(isolated_genimg):
   auth_res = CliRunner().invoke(cli._app, ["auth"])
   assert auth_res.exit_code == 0, auth_res.output
   assert "profile:gpu" in auth_res.output
-  assert "http://gpu-box:1234" in auth_res.output
+  # URL is shown exactly as configured (including /v1).
+  assert "http://gpu-box:1234/v1" in auth_res.output
   assert "server-defined" in auth_res.output
+
+  auth_json = CliRunner().invoke(cli._app, ["auth", "--json"])
+  assert auth_json.exit_code == 0, auth_json.output
+  assert json.loads(auth_json.stdout)["server"]["endpoint"] == "http://gpu-box:1234/v1"
+
+
+def test_auth_check_probes_server_models_and_marks_stopped_server_not_ready(isolated_genimg, monkeypatch):
+  for var in ("OPENAI_API_KEY", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "OPENAI_BASE_URL",
+              "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "CLAUDE_GCP_CRED"):
+    monkeypatch.delenv(var, raising=False)
+  monkeypatch.setattr(auth_google, "adc_token_present", lambda: False)
+  monkeypatch.setattr(auth_codex, "login_status", lambda: (False, "log in"))
+
+  # Running server: `auth --check` hits /v1/models once and shows ready (✓) + listed.
+  with StandInSDServer() as srv:
+    _write_server_profile(srv.base_url, name="gpu")
+    up = CliRunner().invoke(cli._app, ["auth", "--check"])
+    assert up.exit_code == 0, up.output
+    assert len(srv.requests) == 1
+    assert (srv.requests[0].method, srv.requests[0].path) == ("GET", "/v1/models")
+    server_row = next(line for line in up.output.splitlines() if "profile:gpu" in line)
+    assert "✓" in server_row and "✗" not in server_row
+    assert "listed (/v1/models)" in up.output
+
+  # Stopped server: plain `auth` stays offline; `auth --check` probes /v1/models and marks not ready (✗).
+  with _RefusingServer() as offline:
+    _write_server_profile(offline.base_url, name="gpu")
+    plain = CliRunner().invoke(cli._app, ["auth"])
+    assert plain.exit_code == 0, plain.output
+    assert offline.base_url in plain.output
+
+    down = CliRunner().invoke(cli._app, ["auth", "--check"])
+    assert down.exit_code == 0, down.output
+    server_row = next(line for line in down.output.splitlines() if "profile:gpu" in line)
+    assert "✗" in server_row
+    assert "unreachable (/v1/models)" in down.output
 
 
 def test_models_set_default_accepts_server_model_without_force(isolated_genimg):

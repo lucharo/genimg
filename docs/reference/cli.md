@@ -79,7 +79,7 @@ genimg auth \
 
 | Flag | Effect |
 | --- | --- |
-| `--check` | Runs a tiny live generation per provider. Codex checks the login only. |
+| `--check` | Runs a tiny live generation per provider. Codex checks the login only; self-hosted servers probe `/v1/models` (free). |
 | `--json` | JSON output. `models_listed` and `models_total` count the cached probes of registry models; a provider that picks its own model (`runtime_selected: true`, Codex) has `null` counts, and its `ok` is its readiness. |
 | `--modes` | Lists every auth mode and the env vars it detects. |
 

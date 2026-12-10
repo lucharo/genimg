@@ -158,7 +158,7 @@ class ServerImageGen(IImageGen):
       raise RuntimeError(size_error(res, ar, req.model))
     return size
 
-  def _request(self, req: GenerateRequest):
+  def _request(self, req: GenerateRequest, *, n: int = 1):
     if req.mask is not None or req.transparent or req.task is not None:
       raise RuntimeError(f"{PROVIDER_LABEL} ({req.model}) does not support --mask, --transparent, --svg, or upscale.")
     if req.quality is not None:
@@ -194,11 +194,11 @@ class ServerImageGen(IImageGen):
           handles = [stack.enter_context(open(p, "rb")) for p in inputs]
           return client.images.edit(
             model=req.model, image=handles, prompt=prompt,
-            size=size, n=1,
+            size=size, n=n,
           )
       return client.images.generate(
         model=req.model, prompt=prompt,
-        size=size, n=1,
+        size=size, n=n,
       )
     except NotFoundError as e:
       raise RuntimeError(
@@ -262,11 +262,7 @@ class ServerImageGen(IImageGen):
       raise RuntimeError(f"Self-hosted server returned an empty image body from {img_url}.")
     return resp.content
 
-  def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
-    out = self.safe_output_path(req, i)
-    resp = self._request(req)
-    data = getattr(resp, "data", None) or []
-    item = data[0] if data else None
+  def _write_response_item(self, item: Any, out: Path) -> Path:
     b64 = getattr(item, "b64_json", None) if item is not None else None
     img_url = getattr(item, "url", None) if item is not None else None
     if b64:
@@ -278,10 +274,38 @@ class ServerImageGen(IImageGen):
       raise RuntimeError("Self-hosted server returned no image data (missing b64_json and url).")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(raw)
-    return out, usage_from(resp)
+    return out
+
+  def generate(self, req: GenerateRequest):
+    if req.mode == "batch":
+      raise RuntimeError(f"{req.model} does not support --mode batch; use the default parallel mode.")
+    if req.n > 1 and not req.prompt_variants:
+      # When every take shares one prompt, send one n=N request so a server with a fixed seed
+      # (such as sd-server) steps the seed per image instead of returning N identical copies.
+      # Separate requests are kept only when prompts differ (-d / --deltas).
+      from ..interfaces import GenerateResult
+      resp = self._request(req, n=req.n)
+      data = getattr(resp, "data", None) or []
+      if not data:
+        raise RuntimeError("Self-hosted server returned no image data (missing b64_json and url).")
+      planned = self.safe_numbered_paths(req)
+      written = [self._write_response_item(item, planned[i]) for i, item in enumerate(data[:req.n])]
+      return GenerateResult(paths=written, model_used=req.model, usage=[usage_from(resp)])
+    return super().generate(req)
+
+  def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
+    out = self.safe_output_path(req, i)
+    resp = self._request(req, n=1)
+    data = getattr(resp, "data", None) or []
+    item = data[0] if data else None
+    return self._write_response_item(item, out), usage_from(resp)
 
   def probe(self, model: str, region: str | None = None) -> ProbeResult:
+    endpoint: str | None = None
     try:
+      profile = self._resolve_profile()
+      if isinstance(profile, ServerAuth):
+        endpoint = profile.url()
       client = self._client(timeout_seconds=DISCOVERY_TIMEOUT_SECONDS)
       ids = _extract_model_ids(client.models.list())
       detail = f"listed: {', '.join(ids[:3])}" if ids else "reachable (no models listed)"
@@ -292,7 +316,8 @@ class ServerImageGen(IImageGen):
       status = "403" if e.status_code == 403 else ("404" if e.status_code == 404 else "error")
       return ProbeResult(model=model, status=status, detail=f"{e.status_code}: {api_error_detail(e)}")
     except (APIConnectionError, APITimeoutError, OSError) as e:
-      return ProbeResult(model=model, status="unreachable", detail=str(e)[:200])
+      where = f" {endpoint}" if endpoint else ""
+      return ProbeResult(model=model, status="unreachable", detail=f"Could not reach{where}: {str(e)[:200]}")
     except RuntimeError as e:
       return ProbeResult(model=model, status="auth", detail=str(e)[:200])
     except Exception as e:

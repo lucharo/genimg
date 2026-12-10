@@ -183,7 +183,7 @@ class ServerAuth(AuthProfile):
         mode=self.mode, source=self.source, endpoint=url, credential="-", ok=False, profile=self.name,
         hint=f"{self.source}: {url_err}",
       )
-    endpoint = url.removesuffix("/v1")
+    endpoint = url
     try:
       self.timeout_seconds()
     except RuntimeError as e:
