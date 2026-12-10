@@ -113,17 +113,18 @@ class CodexImageGen(IImageGen):
                        detail="ChatGPT login ready; native image generation not probed" if info["ok"] else str(info["hint"]))
 
   def generate(self, req: GenerateRequest):
-    unsupported = [name for name in ("quality", "resolution", "thinking_level", "region", "project")
+    unsupported = [name for name in ("quality", "resolution", "thinking_level", "region", "project", "mask", "task")
                    if getattr(req, name) is not None]
-    if unsupported or req.mode == "batch":
-      raise RuntimeError("codex:image does not support quality, resolution, thinking, region, project or batch controls; Codex selects the image model.")
+    if unsupported or req.mode == "batch" or req.transparent:
+      raise RuntimeError("codex:image does not support quality, resolution, thinking, region, project, mask, transparent, task or batch controls; Codex selects the image model.")
     info = self._info()
     if not info["ok"]:
       raise RuntimeError(str(info["hint"]))
     return super().generate(req)
 
   def _generate_single_image(self, req: GenerateRequest, i: int) -> Path:
-    refs = [p.expanduser().resolve() for p in ([req.input] if req.input else []) + req.refs]
+    example_paths = [p.expanduser().resolve() for pair in req.examples for p in pair]
+    refs = example_paths + [p.expanduser().resolve() for p in ([req.input] if req.input else []) + req.refs]
     for ref in refs:
       if not ref.is_file():
         raise RuntimeError(f"Reference image not found: {ref}")
@@ -132,7 +133,13 @@ class CodexImageGen(IImageGen):
       "Do not use APIs, genimg, drawing code or other generation tools. Do not modify project files. "
       "If the native tool is unavailable or refuses the request, stop and explain the failure.\n"
     )
-    if refs:
+    if req.examples:
+      for k in range(len(req.examples)):
+        prompt += f"Attached images {2 * k + 1} and {2 * k + 2} are Example {k + 1} (input → output).\n"
+      if req.input:
+        prompt += f"Attached image {len(example_paths) + 1} is the query input to transform in the same way.\n"
+      prompt += "Use referenced_image_paths: " + json.dumps([str(p) for p in refs]) + ".\n"
+    elif refs:
       prompt += ("Edit the first attached image; any remaining images are references.\n" if req.input
                  else "Create a new image guided by the attached references.\n")
       prompt += "The attached images are the input/references, in this order. Use referenced_image_paths: " + json.dumps([str(p) for p in refs]) + ".\n"

@@ -135,7 +135,7 @@ _ROOT_HELP = """Multi-provider image gen.
 Usage: genimg "PROMPT" [REF_PATHS...] [OPTIONS]
        genimg <subcommand> [...]
 
-First-time setup: `genimg setup`. Subcommands: auth, models, setup, skills, config."""
+First-time setup: `genimg setup`. Subcommands: auth, models, setup, upscale, draw, skills, config."""
 
 
 def _version_callback(value: bool):
@@ -181,6 +181,8 @@ def _run(
     help="Optional human-readable generation name (duplicates allowed).")] = None,
   input: Annotated[Path | None, typer.Option("-i", "--input", rich_help_panel=_PANEL_CORE,
     help="Input image to edit (image-to-image).")] = None,
+  examples_arg: Annotated[list[str] | None, typer.Option("-e", "--example", rich_help_panel=_PANEL_CORE,
+    help="One-shot visual example pair BEFORE:AFTER (repeatable). Passed as separate labelled images, never a packed grid.")] = None,
   diverse: Annotated[bool, typer.Option("-d", "--diverse", rich_help_panel=_PANEL_CORE,
     help="Diversify the -n generations — usually what you want with -n; plain -n converges on "
          "near-duplicates for simple subjects. Parallel mode: #1 keeps the base prompt, the rest each get "
@@ -207,11 +209,17 @@ def _run(
   open_after: Annotated[bool, typer.Option("--open", rich_help_panel=_PANEL_OUTPUT,
     help="Open the grid (n>1) or first image (n=1) in browser.")] = False,
   resolution: Annotated[str | None, typer.Option("-r", "--resolution", rich_help_panel=_PANEL_CORE,
-    help="512 | 1K | 2K | 4K | 8K. Options depend on the selected model (8K: gdm:nb3 only).")] = None,
+    help="512 | 1K | 2K | 4K | 8K, or custom WIDTHxHEIGHT (e.g. 1440x900 on gdm:nb3; mutually exclusive with -a).")] = None,
   quality: Annotated[str | None, typer.Option("-q", "--quality", rich_help_panel=_PANEL_OPENAI,
     help="low | medium (default) | high | auto; GPT Image 2.5 also supports xhigh | max.")] = None,
   thinking_level: Annotated[str | None, typer.Option("--thinking", rich_help_panel=_PANEL_GOOGLE,
     help="minimal | medium | high. Nano Banana 3, 2.1, 2 and 2 Lite only (medium on 3 and 2.1 only); high trades latency for more reasoning.")] = None,
+  mask: Annotated[Path | None, typer.Option("--mask", rich_help_panel=_PANEL_GOOGLE,
+    help="Binary PNG mask matching --input dimensions (white = edit, black = keep). Nano Banana 3 only (<=2K).")] = None,
+  transparent: Annotated[bool, typer.Option("--transparent", rich_help_panel=_PANEL_GOOGLE,
+    help="Transparent 4-channel RGBA PNG background (background=TRANSPARENT). Nano Banana 3 only.")] = False,
+  svg: Annotated[bool, typer.Option("--svg", rich_help_panel=_PANEL_GOOGLE,
+    help="Editable layered SVG with live <text> nodes + composite PNG preview (task=SVG_LAYERING). Nano Banana 3 only (<=2K).")] = False,
   auth: Annotated[str | None, typer.Option("--auth", rich_help_panel=_PANEL_OPENAI,
     help="azure | direct — force an OpenAI auth mode for this run (default: profile, else env auto-detect).")] = None,
   region: Annotated[str | None, typer.Option("--region", rich_help_panel=_PANEL_GOOGLE,
@@ -262,14 +270,21 @@ def _run(
   provider = providers.get(spec.provider)
   caps = provider.capabilities(spec.model_id)
 
+  examples = _parse_examples(examples_arg)
+  resolution = providers.base.normalize_resolution(resolution)
+
   # Apply config defaults for generation params (flag → config → built-in).
   resolution_was_explicit = resolution is not None
   aspect_was_explicit = aspect_ratio is not None
   quality_was_explicit = quality is not None
-  resolution, aspect_ratio = _compatible_size_defaults(
-    caps, resolution, aspect_ratio,
-    user_cfg.get("default_resolution"), user_cfg.get("default_aspect_ratio"),
-  )
+  if mask is None:
+    cfg_res = user_cfg.get("default_resolution")
+    if svg and cfg_res in ("4K", "8K"):
+      cfg_res = None  # embedded SVG raster layers cap at 2K
+    cfg_aspect = None if providers.base.parse_custom_size(resolution) is not None else user_cfg.get("default_aspect_ratio")
+    resolution, aspect_ratio = _compatible_size_defaults(
+      caps, resolution, aspect_ratio, cfg_res, cfg_aspect,
+    )
   if quality is None and user_cfg.get("default_quality") in caps.qualities:
     quality = user_cfg["default_quality"]  # a saved quality this model cannot use is skipped
 
@@ -277,6 +292,7 @@ def _run(
     provider, caps, quality=quality, region=region, project=project, auth=auth,
     resolution=resolution, aspect_ratio=aspect_ratio, refs=refs, input=input,
     model_id=spec.model_id, mode=mode, diverse=diverse, thinking_level=thinking_level,
+    examples=examples, mask=mask, transparent=transparent, svg=svg,
   )
   if profile is not None:
     try:  # a misspelt profile is a user error: fail before any banner, even on --dry-run
@@ -286,7 +302,7 @@ def _run(
   auth_info = auth_resolve.info(spec.provider, profile_name=profile, force_mode=auth, cfg=user_cfg)  # display only
 
   gen_id = metadata.make_id(prompt, spec.model_id)
-  out_path = output if output is not None else metadata.auto_output_path(gen_id)
+  out_path = output if output is not None else metadata.auto_output_path(gen_id, suffix=".svg" if svg else ".png")
   planned_paths = _planned_output_paths(out_path, n)
   planned_grid = metadata.auto_grid_path(gen_id) if grid and n > 1 else None
 
@@ -316,10 +332,15 @@ def _run(
     params.append(f"a={aspect_ratio}{'' if aspect_was_explicit else ' (default)'}")
   if thinking_level:
     params.append(f"thinking={thinking_level}")
+  if transparent:
+    params.append("transparent")
+  if svg:
+    params.append("svg")
 
   resolved_size = caps.resolved_size(resolution, aspect_ratio)
+  est_res = resolution or ("2K" if svg else None)
   est_cost = cost.estimate(provider=spec.provider, model_id=spec.model_id, n=n,
-                           quality=effective_q, resolution=resolution, aspect_ratio=aspect_ratio)
+                           quality=effective_q, resolution=est_res, aspect_ratio=aspect_ratio)
   auth_mode_str = auth_info.mode + (f"@{auth_info.profile}" if auth_info.profile else "")
   cost_label = (f"{provider.label} (usage limits apply)" if provider.billing == "subscription"
                 else f"{cost.format_usd(est_cost)} (estimate)")
@@ -337,6 +358,16 @@ def _run(
   if input:
     console.print(
       f"  [dim]{'input':<7}[/dim]  {_rich_escape(_short_path(input))}", soft_wrap=True
+    )
+  if mask:
+    console.print(
+      f"  [dim]{'mask':<7}[/dim]  {_rich_escape(_short_path(mask))}", soft_wrap=True
+    )
+  for i, (before, after) in enumerate(examples):
+    row_label = "example" if i == 0 else ""
+    console.print(
+      f"  [dim]{row_label:<7}[/dim]  #{i + 1} {_rich_escape(_short_path(before))} → {_rich_escape(_short_path(after))}",
+      soft_wrap=True,
     )
   for i, ref in enumerate(refs or []):
     row_label = "refs" if i == 0 else ""
@@ -380,7 +411,8 @@ def _run(
 
   req = GenerateRequest(
     prompt=prompt, output=out_path, model=resolved,
-    refs=refs or [], input=input, n=n,
+    refs=refs or [], input=input, examples=examples, mask=mask,
+    transparent=transparent, task=("svg_layering" if svg else None), n=n,
     resolution=resolution, aspect_ratio=aspect_ratio, quality=quality,
     thinking_level=thinking_level,
     region=region, project=project, prompt_variants=variants,
@@ -418,7 +450,8 @@ def _run(
 
   meta = metadata.build(
     gen_id=gen_id, prompt=prompt, alias=alias, spec=spec, paths=result.paths,
-    n=n, cost_usd=est_cost, input=input, refs=refs,
+    n=n, cost_usd=est_cost, input=input, refs=refs, examples=examples,
+    mask=mask, transparent=transparent, task=("svg_layering" if svg else None),
     cost_usd_billed=result.cost_usd, usage=result.usage,
     resolution=resolution, aspect_ratio=aspect_ratio, quality=quality,
     thinking_level=thinking_level, prompt_deltas=output_deltas, mode=mode, diverse=diverse,
@@ -433,7 +466,8 @@ def _run(
     written_grid, _ = grid_module.render(result.paths, target, provider=spec.provider, quality=quality, meta=meta)
     meta = metadata.build(
       gen_id=gen_id, prompt=prompt, alias=alias, spec=spec, paths=result.paths,
-      n=n, cost_usd=est_cost, input=input, refs=refs,
+      n=n, cost_usd=est_cost, input=input, refs=refs, examples=examples,
+      mask=mask, transparent=transparent, task=("svg_layering" if svg else None),
       cost_usd_billed=result.cost_usd, usage=result.usage,
       resolution=resolution, aspect_ratio=aspect_ratio, quality=quality,
       thinking_level=thinking_level, grid_path=written_grid,
@@ -840,6 +874,168 @@ def cost_cmd(
   _show_history(limit=20, summary=True, json_out=json_out)
 
 
+# ────────────────────── upscale command ──────────────────────
+
+@_app.command("upscale", help="Direct upsampling to 2K, 4K or 8K with 0 thinking tokens (Nano Banana 3).")
+def upscale_cmd(
+  paths: Annotated[list[Path], typer.Argument(help="1 to 14 input image paths to upscale.")],
+  resolution: Annotated[str, typer.Option("-r", "--resolution",
+    help="Target resolution tier: 2K (default) | 4K | 8K (sub-2K inputs auto-run 2K → 8K).")] = "2K",
+  output: Annotated[Path | None, typer.Option("-o", "--output",
+    help="Output PNG path (multiple inputs write stem_1.png … stem_n.png). Default: ~/.genimg/generations/<id>.png")] = None,
+  transparent: Annotated[bool, typer.Option("--transparent",
+    help="Preserve/produce a transparent RGBA PNG background (background=TRANSPARENT).")] = False,
+  model: Annotated[str | None, typer.Option("-m", "--model",
+    help="Model alias or id supporting upscale (default: gdm:nb3).")] = None,
+  profile: Annotated[str | None, typer.Option("--profile",
+    help="Auth profile name from config.toml (\\[profiles.NAME]).")] = None,
+  region: Annotated[str | None, typer.Option("--region",
+    help="Override registry region (Nano Banana 3 requires global).")] = None,
+  project: Annotated[str | None, typer.Option("--project",
+    help="GCP project for Vertex.")] = None,
+  name: Annotated[str | None, typer.Option("--name",
+    help="Optional one-line history label.")] = None,
+  open_after: Annotated[bool, typer.Option("--open",
+    help="Open the first upscaled image in the browser.")] = False,
+  dry_run: Annotated[bool, typer.Option("--dry-run",
+    help="Print model, cost estimate and planned paths without calling the API.")] = False,
+):
+  if not paths or len(paths) > 14:
+    _die(f"upscale takes 1 to 14 input images, got {len(paths)}")
+  for p in paths:
+    if not p.exists():
+      _die(f"input not found: {p}")
+    if not p.is_file():
+      _die(f"input is not a file: {p}")
+  if name is not None:
+    if "\n" in name or "\r" in name:
+      _die("--name must be one line")
+    name = name.strip() or None
+
+  user_cfg = config.load()
+  chosen = model
+  if chosen is None:
+    saved = user_cfg.get("default_model")
+    if saved:
+      try:
+        _, saved_spec = registry.resolve(saved)
+        if providers.get(saved_spec.provider).capabilities(saved_spec.model_id).upscale_resolutions:
+          chosen = saved
+      except ValueError:
+        pass
+    chosen = chosen or "gdm:nb3"
+
+  try:
+    alias, spec = registry.resolve(chosen)
+  except ValueError as e:
+    _die(str(e))
+  provider = providers.get(spec.provider)
+  caps = provider.capabilities(spec.model_id)
+  if not caps.upscale_resolutions:
+    _die(f"{spec.model_id} does not support direct upscaling. Use -m gdm:nb3.")
+  if resolution not in caps.upscale_resolutions:
+    allowed = ", ".join(sorted(caps.upscale_resolutions, key=providers.base._res_order))
+    _die(f"upscale --resolution must be one of {allowed} (custom WIDTHxHEIGHT is invalid with upscale), got {resolution!r}")
+  if transparent and not caps.transparent:
+    _die(f"{spec.model_id} does not support --transparent.")
+  if profile is not None:
+    try:
+      auth_resolve.resolve(spec.provider, profile_name=profile, cfg=user_cfg)
+    except RuntimeError as e:
+      _die(str(e))
+  auth_info = auth_resolve.info(spec.provider, profile_name=profile, cfg=user_cfg)
+
+  from PIL import Image
+  for p in paths:
+    try:
+      with Image.open(p) as im:
+        im.verify()
+    except (OSError, SyntaxError, ValueError):
+      _die(f"not a readable image: {p}")
+
+  from .providers import google as gp
+  two_step = resolution == "8K" and gp.needs_two_step_8k(paths)
+  est_cost = cost.estimate(provider=spec.provider, model_id=spec.model_id, n=len(paths), resolution=resolution)
+  if two_step and est_cost is not None:
+    step1 = cost.estimate(provider=spec.provider, model_id=spec.model_id, n=len(paths), resolution="2K")
+    if step1 is not None:
+      est_cost += step1
+
+  gen_id = metadata.make_id(f"upscale:{resolution}:{paths[0].name}", spec.model_id)
+  out_path = output if output is not None else metadata.auto_output_path(gen_id)
+  planned_paths = _planned_output_paths(out_path, len(paths))
+  auth_mode_str = auth_info.mode + (f"@{auth_info.profile}" if auth_info.profile else "")
+  params = ["task=upscale", f"r={resolution}", f"inputs={len(paths)}"]
+  if transparent:
+    params.append("transparent")
+  if two_step:
+    params.append("2-step=2K→8K")
+
+  console.print(
+    f"[cyan]genimg upscale[/cyan] [magenta]{spec.provider}/{auth_mode_str}[/magenta] "
+    f"{alias} → [bold]{spec.model_id}[/bold]"
+  )
+  for i, p in enumerate(paths):
+    row_label = "input" if i == 0 else ""
+    console.print(f"  [dim]{row_label:<7}[/dim]  {_rich_escape(_short_path(p))}", soft_wrap=True)
+  console.print(f"  [dim]params[/dim]   {' '.join(params)}")
+  console.print(f"  [dim]cost[/dim]     {cost.format_usd(est_cost)} (estimate)  [dim]id={gen_id}[/dim]")
+  _print_planned_paths(planned_paths)
+
+  if dry_run:
+    if not auth_info.ok:
+      hint = auth_info.hint or "not ready; see `genimg auth`."
+      console.print(f"  [dim]auth[/dim]     [red]✗[/red] {_rich_escape(hint)}", soft_wrap=True)
+    console.print("[dim]dry-run: no API call made.[/dim]")
+    if not auth_info.ok:
+      raise typer.Exit(1)
+    return
+
+  t0 = time.time()
+  req = GenerateRequest(
+    prompt="", output=out_path, model=chosen,
+    input=paths[0], refs=paths[1:], resolution=resolution,
+    transparent=transparent, task="upscale", region=region, project=project,
+  )
+  try:
+    with Progress(
+      SpinnerColumn(),
+      TextColumn("[progress.description]{task.description}"),
+      TimeElapsedColumn(),
+      console=console,
+      transient=True,
+    ) as progress:
+      progress.add_task(f"upscaling {len(paths)} image(s) to {resolution}...", total=None)
+      result = run_generate(req, profile=profile)
+  except RuntimeError as e:
+    console.print(f"[red]error:[/red] {e}")
+    raise typer.Exit(2)
+  except Exception as e:
+    console.print(f"[red]error[/red] ({type(e).__name__}): {e}")
+    raise typer.Exit(2)
+
+  elapsed = time.time() - t0
+  for p in result.paths:
+    console.print(f"  [green]wrote[/green] {p} [dim]({p.stat().st_size:,}B)[/dim]", soft_wrap=True)
+
+  meta = metadata.build(
+    gen_id=gen_id, prompt=f"[upscale {resolution}]", alias=alias, spec=spec, paths=result.paths,
+    n=len(paths), cost_usd=est_cost, input=paths[0], refs=paths[1:],
+    transparent=transparent, task="upscale",
+    cost_usd_billed=result.cost_usd, usage=result.usage,
+    resolution=resolution, name=name,
+  )
+  metadata.embed_into_images(meta)
+  meta_path = metadata.save(meta, gen_id)
+  console.print(
+    f"  [dim]cost {cost.format_recorded(meta)}  •  {elapsed:.1f}s  •  meta {meta_path}[/dim]",
+    soft_wrap=True,
+  )
+  _print_provenance(meta)
+  if open_after and result.paths:
+    grid_module.open_in_browser(result.paths[0])
+
+
 # ────────────────────── grid command (standalone) ──────────────────────
 
 @_app.command("grid", help="Render an HTML grid from existing image files.")
@@ -1032,11 +1228,25 @@ _RESOLUTION_VALUES = set(providers.base.ALL_RESOLUTIONS)
 _ASPECT_VALUES = set(providers.base.ALL_ASPECTS)
 
 
+def _parse_examples(raw: list[str] | None) -> list[tuple[Path, Path]]:
+  """Parse repeatable `--example BEFORE:AFTER` arguments into (before, after) path pairs."""
+  pairs: list[tuple[Path, Path]] = []
+  for item in raw or []:
+    if ":" not in item:
+      _die(f"--example must be BEFORE:AFTER (two paths separated by ':'), got {item!r}")
+    before_s, after_s = item.split(":", 1)
+    if not before_s.strip() or not after_s.strip():
+      _die(f"--example must name both before and after paths (BEFORE:AFTER), got {item!r}")
+    pairs.append((Path(before_s), Path(after_s)))
+  return pairs
+
+
 def _size_params_supported(caps: providers.Capabilities, resolution: str | None,
                            aspect_ratio: str | None) -> bool:
   """Return whether a resolution/aspect pair is valid without printing or exiting."""
   if resolution is not None and resolution not in _RESOLUTION_VALUES:
-    return False
+    if providers.base.parse_custom_size(resolution) is None:
+      return False
   if aspect_ratio is not None and aspect_ratio not in _ASPECT_VALUES:
     return False
   return caps.supports_size(resolution, aspect_ratio)
@@ -1096,16 +1306,39 @@ def _validate_provider_flags(
   provider: providers.Provider, caps: providers.Capabilities, *, quality, region, project, auth,
   resolution, aspect_ratio, refs, input, model_id: str | None = None, mode: str | None = None,
   diverse: bool = False, thinking_level: str | None = None,
+  examples: list[tuple[Path, Path]] | None = None, mask: Path | None = None,
+  transparent: bool = False, svg: bool = False,
 ) -> None:
   """Reject incompatible provider/flag combinations early with clear errors, using the
   provider's declared capabilities rather than provider-name branches."""
   refs = refs or []
+  examples = examples or []
   name = provider.name
 
-  # Provider-neutral: every input/reference path must exist.
-  for p in ([input] if input else []) + refs:
+  # Provider-neutral: every input, mask, example, and reference path must exist.
+  example_paths = [p for pair in examples for p in pair]
+  for p in ([input] if input else []) + ([mask] if mask else []) + example_paths + refs:
     if not p.exists():
       _die(f"input not found: {p}")
+
+  if mask is not None:
+    if not caps.mask_edit:
+      _die(f"{model_id} does not support binary mask editing (--mask). Use -m gdm:nb3.")
+    if input is None:
+      _die("--mask requires --input (-i) specifying the base image.")
+    if svg:
+      _die("--mask cannot be combined with --svg.")
+    if resolution in ("4K", "8K"):
+      _die("binary mask editing caps at 2K (~4.2 MP); drop -r 4K/8K.")
+
+  if transparent and not caps.transparent:
+    _die(f"{model_id} does not support --transparent. Use -m gdm:nb3.")
+
+  if svg:
+    if not caps.svg_layering:
+      _die(f"{model_id} does not support editable SVG layering (--svg). Use -m gdm:nb3.")
+    if resolution in ("4K", "8K"):
+      _die("--svg raster layers cap at 2K; pass -r 1K, -r 2K, custom WIDTHxHEIGHT, or omit -r.")
 
   if mode == "batch" and not caps.batch:
     if name == "openai":
@@ -1133,15 +1366,24 @@ def _validate_provider_flags(
     if thinking_level not in caps.thinking_levels:
       _die(f"--thinking for {model_id} must be one of {list(caps.thinking_levels)}, got {thinking_level!r}")
 
-  if resolution is not None and resolution not in _RESOLUTION_VALUES:
-    _die(f"--resolution must be one of {sorted(_RESOLUTION_VALUES)}, got {resolution!r}")
+  custom_size = providers.base.parse_custom_size(resolution)
+  if resolution is not None and resolution not in _RESOLUTION_VALUES and custom_size is None:
+    _die(f"--resolution must be one of {sorted(_RESOLUTION_VALUES)} or WIDTHxHEIGHT, got {resolution!r}")
   if aspect_ratio is not None and aspect_ratio not in _ASPECT_VALUES:
     _die(f"--aspect-ratio must be one of {sorted(_ASPECT_VALUES)}, got {aspect_ratio!r}")
 
   if provider.runtime_selects_model and resolution is not None:
     _die(f"{model_id} does not support --resolution or --mode batch; {provider.label} selects the image size.")
 
-  if caps.sizes:
+  if custom_size is not None:
+    if not caps.custom_size:
+      _die(f"{model_id} does not support custom WIDTHxHEIGHT resolution. Use -m gdm:nb3.")
+    if aspect_ratio is not None:
+      _die("--aspect-ratio cannot be combined with custom WIDTHxHEIGHT --resolution; drop -a.")
+    err = providers.base.custom_size_error(*custom_size)
+    if err:
+      _die(err)
+  elif caps.sizes:
     if not caps.supports_size(resolution, aspect_ratio):
       _die(provider.size_error(resolution, aspect_ratio, model_id or ""))
   else:
@@ -1160,7 +1402,7 @@ def _validate_provider_flags(
     if auth not in provider.modes:
       _die(f"--auth must be one of {', '.join(provider.modes)}, got {auth!r}")
 
-  inputs = ([input] if input else []) + refs
+  inputs = example_paths + ([input] if input else []) + ([mask] if mask else []) + refs
   if caps.max_inputs is not None and len(inputs) > caps.max_inputs:
     _die(f"{provider.label} accepts max {caps.max_inputs} input images, got {len(inputs)}")
   for p in inputs:

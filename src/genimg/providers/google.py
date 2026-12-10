@@ -1,6 +1,9 @@
 """Google Gemini Image provider."""
 from __future__ import annotations
 
+import io
+import mimetypes
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -9,16 +12,29 @@ from typing import Any
 from google.auth.exceptions import GoogleAuthError
 from google.genai import types
 from google.genai.errors import ClientError, ServerError
-from PIL import Image
+from PIL import Image, ImageOps
 
 from ..auth import google as auth_google
 from ..auth.base import AuthProfile
 from ..auth.google import get_client
 from ..interfaces import GenerateRequest, GenerateResult, IImageGen, ProbeResult, Usage
-from .base import ALL_ASPECTS, Capabilities, Provider, usd_for_usage
+from .base import ALL_ASPECTS, Capabilities, Provider, parse_custom_size, usd_for_usage
 from .listing import error_results, listed_model_ids, results_from_model_ids
 
 _GEMINI_ASPECTS = frozenset({"1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"})
+# SVG layering and 8K upscaling can run for several minutes; Vertex docs recommend >=300s.
+_LONG_CALL_TIMEOUT_MS = 300_000
+# Direct 8K upsampling requires ~2K input (>2.1 MP) or longest side >= 4096 px.
+_UPSCALE_8K_MIN_PIXELS = 2_100_000
+_UPSCALE_8K_MIN_LONG_EDGE = 4_096
+# Binary mask editing caps at ~2K (~4.2 MP).
+_MASK_MAX_PIXELS = 4_250_000
+_MIME_EXT = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp",
+  "image/svg+xml": ".svg",
+}
 
 # Rough public per-image rates (Vertex pricing + cloudprice.net); keyed by stable model id and
 # max-edge resolution. None = provider default size.
@@ -80,9 +96,17 @@ def usage_from(resp: Any, endpoint: str | None = None) -> Usage | None:
   # prompt_token_count includes cached tokens; split the cached ones out of each modality so
   # none is billed at both the full and the cached rate.
   # genimg sends no tools; a response that still bills tool-use input is not priced here.
-  if meta.prompt_token_count is None or meta.tool_use_prompt_token_count:
+  if meta.tool_use_prompt_token_count or meta.candidates_token_count is None:
     return None
-  prompt = meta.prompt_token_count
+  thoughts = meta.thoughts_token_count or 0
+  if meta.prompt_token_count is None:
+    # Direct upsampling (task="UPSCALE") can omit prompt_token_count when 0 input tokens are
+    # billed; only accept it as 0 when total_token_count accounts for candidates + thoughts exactly.
+    if meta.total_token_count is None or meta.total_token_count != meta.candidates_token_count + thoughts:
+      return None
+    prompt = 0
+  else:
+    prompt = meta.prompt_token_count
   cached = meta.cached_content_token_count or 0
   image = by_modality(meta.prompt_tokens_details, "IMAGE") - by_modality(meta.cache_tokens_details, "IMAGE")
   text = prompt - cached - image
@@ -90,16 +114,16 @@ def usage_from(resp: Any, endpoint: str | None = None) -> Usage | None:
   out_image = by_modality(meta.candidates_tokens_details, "IMAGE")
   # The output breakdown must account for every candidate token (reasoning is counted apart).
   if (cached and not meta.cache_tokens_details) or image < 0 or text < 0 \
-      or meta.candidates_token_count is None or out_text + out_image != meta.candidates_token_count:
+      or out_text + out_image != meta.candidates_token_count:
     return None  # the breakdown does not add up, so no figure would be the bill
   # Every counted token must be accounted for: a total above prompt, candidates and reasoning
   # means a count is missing (say, the reasoning tokens), and pricing the rest would understate.
-  accounted = prompt + meta.candidates_token_count + (meta.thoughts_token_count or 0)
+  accounted = prompt + meta.candidates_token_count + thoughts
   if meta.total_token_count is not None and meta.total_token_count != accounted:
     return None  # the breakdown does not add up, so no figure would be the bill
   return Usage(
     input_text=text, input_image=image, input_cached=cached,
-    output_text=out_text + (meta.thoughts_token_count or 0),
+    output_text=out_text + thoughts,
     output_image=out_image,
     endpoint=endpoint,
   )
@@ -108,6 +132,62 @@ def usage_from(resp: Any, endpoint: str | None = None) -> Usage | None:
 def _stable_id(model_id: str) -> str:
   """Saved metadata may still carry a retired `-preview` id; price and size it like the GA id."""
   return model_id[: -len("-preview")] if model_id.endswith("-preview") else model_id
+
+
+def _image_part_from_path(path: Path) -> types.Part:
+  mime, _ = mimetypes.guess_type(str(path))
+  return types.Part.from_bytes(data=path.read_bytes(), mime_type=mime or "image/png")
+
+
+def _encode_mask_pair(base_path: Path, mask_path: Path) -> tuple[bytes, bytes]:
+  """Validate matching EXIF-oriented dimensions and encode base (opaque RGB PNG) + mask (lossless L PNG)."""
+  with Image.open(base_path) as raw_base:
+    base = ImageOps.exif_transpose(raw_base)
+    bw, bh = base.size
+    if bw * bh > _MASK_MAX_PIXELS:
+      raise RuntimeError(
+        f"binary mask editing caps at ~2K (~4.2 MP), but {base_path.name} is {bw}x{bh} ({bw * bh:,} px)."
+      )
+    base_buf = io.BytesIO()
+    base.convert("RGB").save(base_buf, format="PNG")
+  with Image.open(mask_path) as raw_mask:
+    mask = ImageOps.exif_transpose(raw_mask)
+    mw, mh = mask.size
+    if (mw, mh) != (bw, bh):
+      raise RuntimeError(
+        f"--mask dimensions ({mw}x{mh}) must match --input ({bw}x{bh}) after EXIF orientation."
+      )
+    mask_buf = io.BytesIO()
+    mask.convert("L").save(mask_buf, format="PNG")
+  return base_buf.getvalue(), mask_buf.getvalue()
+
+
+def needs_two_step_8k(paths: list[Path]) -> bool:
+  """True when any input is below Nano Banana 3's direct 8K upscale floor (~2.1 MP or 4096px long edge)."""
+  for p in paths:
+    with Image.open(p) as raw:
+      w, h = ImageOps.exif_transpose(raw).size
+    if w * h < _UPSCALE_8K_MIN_PIXELS and max(w, h) < _UPSCALE_8K_MIN_LONG_EDGE:
+      return True
+  return False
+
+
+def _write_inline_part(part: Any, target: Path) -> Path:
+  """Save one Gemini inline_data part cleanly, preserving SVG XML and lossless RGBA PNG bytes."""
+  target.parent.mkdir(parents=True, exist_ok=True)
+  inline = part.inline_data
+  mime = (getattr(inline, "mime_type", None) or "").lower()
+  raw = getattr(inline, "data", None)
+  if mime == "image/svg+xml" and isinstance(raw, (bytes, bytearray)):
+    target.write_bytes(bytes(raw))
+    return target
+  expected_ext = _MIME_EXT.get(mime)
+  if isinstance(raw, (bytes, bytearray)) and expected_ext and target.suffix.lower() == expected_ext:
+    # Writing raw PNG/JPEG/WebP bytes keeps RGBA alpha and C2PA chunks untouched.
+    target.write_bytes(bytes(raw))
+    return target
+  part.as_image().save(target)
+  return target
 
 
 class GeminiImageGen(IImageGen):
@@ -122,6 +202,17 @@ class GeminiImageGen(IImageGen):
 
   def generate(self, req: GenerateRequest) -> GenerateResult:
     """Use template parallelism, or one Gemini call on explicit --mode batch."""
+    caps = GoogleProvider().capabilities(req.model)
+    if req.mask is not None and not caps.mask_edit:
+      raise RuntimeError(f"{req.model} does not support binary mask editing (--mask). Use gdm:nb3.")
+    if req.transparent and not caps.transparent:
+      raise RuntimeError(f"{req.model} does not support --transparent. Use gdm:nb3.")
+    if req.task == "svg_layering" and not caps.svg_layering:
+      raise RuntimeError(f"{req.model} does not support editable SVG layering (--svg). Use gdm:nb3.")
+    if req.task == "upscale" and not caps.upscale_resolutions:
+      raise RuntimeError(f"{req.model} does not support direct upscaling. Use gdm:nb3.")
+    if req.resolution and parse_custom_size(req.resolution) is not None and not caps.custom_size:
+      raise RuntimeError(f"{req.model} does not support custom WIDTHxHEIGHT resolution. Use gdm:nb3.")
     try:
       return super().generate(req)
     except ClientError as e:
@@ -129,39 +220,155 @@ class GeminiImageGen(IImageGen):
 
   @staticmethod
   def _config(req: GenerateRequest) -> types.GenerateContentConfig:
-    image_kwargs = {}
-    if req.aspect_ratio:
-      image_kwargs["aspect_ratio"] = req.aspect_ratio
-    if req.resolution:
-      image_kwargs["image_size"] = req.resolution
+    image_kwargs: dict[str, Any] = {}
+    if req.task == "upscale":
+      image_kwargs["task"] = types.ImageTask.UPSCALE
+      image_kwargs["image_size"] = req.resolution or "2K"
+      if req.transparent:
+        image_kwargs["background"] = "TRANSPARENT"
+        image_kwargs["image_output_options"] = types.ImageConfigImageOutputOptions(mime_type="image/png")
+      http_options = (types.HttpOptions(timeout=_LONG_CALL_TIMEOUT_MS)
+                      if image_kwargs["image_size"] == "8K" else None)
+      return types.GenerateContentConfig(
+        response_modalities=["IMAGE"],
+        image_config=types.ImageConfig(**image_kwargs),
+        http_options=http_options,
+      )
+    if req.task == "svg_layering":
+      image_kwargs["task"] = types.ImageTask.SVG_LAYERING
+    # Binary mask outputs always match BASE_IMAGE dimensions; omitting image_size and
+    # aspect_ratio prevents accidental 400s from saved defaults.
+    if req.mask is None:
+      if req.aspect_ratio:
+        image_kwargs["aspect_ratio"] = req.aspect_ratio
+      if req.resolution:
+        image_kwargs["image_size"] = req.resolution
+    if req.transparent:
+      image_kwargs["background"] = "TRANSPARENT"
+      image_kwargs["image_output_options"] = types.ImageConfigImageOutputOptions(mime_type="image/png")
+    http_options = (types.HttpOptions(timeout=_LONG_CALL_TIMEOUT_MS)
+                    if req.task == "svg_layering" or req.resolution == "8K" else None)
     return types.GenerateContentConfig(
       response_modalities=["TEXT", "IMAGE"],
       image_config=types.ImageConfig(**image_kwargs) if image_kwargs else None,
       thinking_config=(types.ThinkingConfig(thinking_level=req.thinking_level)
                        if req.thinking_level else None),
+      http_options=http_options,
     )
 
   @staticmethod
   def _contents(head: str, req: GenerateRequest) -> list:
-    contents: list = [head]
+    if req.mask is not None:
+      if req.input is None:
+        raise RuntimeError("--mask requires --input (-i) specifying the base image.")
+      base_bytes, mask_bytes = _encode_mask_pair(req.input, req.mask)
+      contents: list = [
+        types.Part(
+          inline_data=types.Blob(data=base_bytes, mime_type="image/png"),
+          image_metadata=types.ImageMetadata(reference_type=types.ImageReferenceType.BASE_IMAGE),
+        ),
+        types.Part(
+          inline_data=types.Blob(data=mask_bytes, mime_type="image/png"),
+          image_metadata=types.ImageMetadata(reference_type=types.ImageReferenceType.MASK),
+        ),
+      ]
+      for ref in req.refs:
+        contents.append(Image.open(ref))
+      contents.append(head)
+      return contents
+    if req.examples:
+      # Visual in-context learning (separate-files framing): interleave explicit role labels
+      # around each (before, after) pair and query image rather than packing into a grid.
+      contents = []
+      for idx, (before, after) in enumerate(req.examples, 1):
+        contents.extend([f"Example {idx} input:", Image.open(before),
+                         f"Example {idx} output:", Image.open(after)])
+      if req.input:
+        contents.extend(["Query input:", Image.open(req.input)])
+      for ref in req.refs:
+        contents.append(Image.open(ref))
+      contents.append(head)
+      return contents
+    contents = [head]
     for ref in req.refs:
       contents.append(Image.open(ref))
     if req.input:
       contents.append(Image.open(req.input))
     return contents
 
-  def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
+  def _upscale(self, req: GenerateRequest) -> tuple[list[Path], list[Usage | None]]:
+    """Direct upsampling (task=UPSCALE) for 1..14 inputs; auto-chains 2K → 8K for sub-2K inputs."""
+    inputs = ([req.input] if req.input else []) + list(req.refs)
+    if not inputs:
+      raise RuntimeError("upscale requires at least one input image.")
+    client = self._client(req.region)
+    ep = endpoint_of(client)
+    usages: list[Usage | None] = []
+
+    def run_pass(src_paths: list[Path], target_req: GenerateRequest, out_paths: list[Path]) -> list[Path]:
+      parts = [_image_part_from_path(p) for p in src_paths]
+      resp = self._call_with_retry(client, target_req.model, parts, self._config(target_req))
+      media = [p for p in (resp.parts or []) if p.inline_data is not None]
+      if len(media) < len(src_paths):
+        raise RuntimeError(f"Upscale returned {len(media)}/{len(src_paths)} image(s).")
+      saved = [_write_inline_part(media[j], out_paths[j]) for j in range(len(src_paths))]
+      usages.append(usage_from(resp, ep))
+      return saved
+
+    final_outs = [self.numbered_path(req.output, j, len(inputs)) for j in range(len(inputs))]
+    if req.resolution == "8K" and needs_two_step_8k(inputs):
+      with tempfile.TemporaryDirectory(prefix="genimg-upscale-2k-") as tmp:
+        mid_outs = [Path(tmp) / f"mid_{j}.png" for j in range(len(inputs))]
+        step1_req = req.model_copy(update={"resolution": "2K"})
+        mid_paths = run_pass(inputs, step1_req, mid_outs)
+        saved = run_pass(mid_paths, req, final_outs)
+      return saved, usages
+
+    saved = run_pass(inputs, req, final_outs)
+    return saved, usages
+
+  def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path | list[Path], Usage | list[Usage | None] | None]:
+    if req.task == "upscale":
+      return self._upscale(req)
     client = self._client(req.region)
     resp = self._call_with_retry(client, req.model, self._contents(req.prompt, req), self._config(req))
     out = self.numbered_path(req.output, i, req.n)
     out.parent.mkdir(parents=True, exist_ok=True)
-    for part in resp.parts:
+    usage = usage_from(resp, endpoint_of(client))
+
+    media_parts = []
+    for part in resp.parts or []:
       if part.inline_data is not None:
-        part.as_image().save(out)
-        return out, usage_from(resp, endpoint_of(client))
-      if part.text:
+        media_parts.append(part)
+      elif part.text:
         print(f"[genimg/google] model said: {part.text}")
-    raise RuntimeError("No image returned. Likely a safety filter — rephrase the prompt.")
+    if not media_parts:
+      raise RuntimeError("No image returned. Likely a safety filter — rephrase the prompt.")
+
+    if req.task == "svg_layering":
+      svg_parts = [p for p in media_parts if (p.inline_data.mime_type or "").lower() == "image/svg+xml"]
+      raster_parts = [p for p in media_parts if p not in svg_parts]
+      saved: list[Path] = []
+      if svg_parts:
+        saved.append(_write_inline_part(svg_parts[0], out.with_suffix(".svg")))
+        if raster_parts:
+          saved.append(_write_inline_part(raster_parts[0], out.with_name(f"{out.stem}_preview.png")))
+      else:
+        print("[genimg/google] warning: SVG part omitted by model; saving composite PNG preview only.")
+        saved.append(_write_inline_part(raster_parts[0], out.with_suffix(".png")))
+      return saved, usage
+
+    if len(media_parts) == 1:
+      return _write_inline_part(media_parts[0], out), usage
+
+    # Multi-layer output (e.g. background + transparent foreground layers in one call).
+    paths: list[Path] = []
+    for j, part in enumerate(media_parts):
+      mime = (part.inline_data.mime_type or "").lower()
+      ext = _MIME_EXT.get(mime, out.suffix or ".png")
+      layer_path = out.with_name(f"{out.stem}_layer{j}{ext}")
+      paths.append(_write_inline_part(part, layer_path))
+    return paths, usage
 
   def _generate_batch(self, req: GenerateRequest) -> tuple[list[Path], Usage | None]:
     """--mode batch on Gemini: ONE generate_content call asked to emit all n images.
@@ -250,8 +457,12 @@ class GoogleProvider(Provider):
     # Nano Banana 3 and 2.1: https://docs.cloud.google.com/gemini/platform/models/guides/gemini-nano-banana-3
     # ("Supported thinking levels: MINIMAL, MEDIUM, HIGH (Default: MEDIUM)", read 2026-12-09).
     if mid.startswith("gemini-nano-banana-3"):
-      return Capabilities(resolutions=frozenset({"1K", "2K", "4K", "8K"}), aspect_ratios=ALL_ASPECTS,
-                          thinking_levels=("minimal", "medium", "high"), batch=True)
+      return Capabilities(
+        resolutions=frozenset({"1K", "2K", "4K", "8K"}), aspect_ratios=ALL_ASPECTS,
+        thinking_levels=("minimal", "medium", "high"), batch=True,
+        custom_size=True, transparent=True, mask_edit=True, svg_layering=True,
+        upscale_resolutions=frozenset({"2K", "4K", "8K"}),
+      )
     if mid.startswith("gemini-nano-banana-2.1"):
       return Capabilities(resolutions=frozenset({"1K", "2K", "4K"}), aspect_ratios=ALL_ASPECTS,
                           thinking_levels=("minimal", "medium", "high"), batch=True)
@@ -280,6 +491,10 @@ class GoogleProvider(Provider):
     table = _PER_IMAGE.get(_stable_id(model_id))
     if not table:
       return None
+    parsed = parse_custom_size(resolution)
+    if parsed is not None:
+      tier = "1K" if parsed[0] * parsed[1] <= 1_048_576 else "2K"
+      return table.get(tier, table[None])
     return table.get(resolution, table[None])
 
   def price_usage(self, model_id: str, usage: Usage, region: str | None = None) -> float | None:

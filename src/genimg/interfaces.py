@@ -1,12 +1,13 @@
 """Provider-neutral types + IImageGen base class with shared parallel template."""
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 Resolution = Literal["512", "1K", "2K", "4K", "8K"]
 AspectRatio = Literal[
@@ -15,8 +16,12 @@ AspectRatio = Literal[
 ]
 Quality = Literal["low", "medium", "high", "xhigh", "max", "auto"]
 ThinkingLevel = Literal["minimal", "medium", "high"]
+Task = Literal["upscale", "svg_layering"]
 # None = fan out in parallel; "batch" requests one provider-side multi-image call.
 Mode = Literal["parallel", "batch"]
+
+_RESOLUTION_TIERS = frozenset(get_args(Resolution))
+_CUSTOM_SIZE_RE = re.compile(r"^(\d+)[xX](\d+)$")
 
 
 class GenerateRequest(BaseModel):
@@ -25,7 +30,15 @@ class GenerateRequest(BaseModel):
   model: str
   refs: list[Path] = Field(default_factory=list)
   input: Path | None = None
-  resolution: Resolution | None = None
+  # One-shot / few-shot visual in-context learning example pairs: (before, after).
+  examples: list[tuple[Path, Path]] = Field(default_factory=list)
+  # Binary PNG mask matching `input` dimensions (white = edit, black = keep).
+  mask: Path | None = None
+  # Request a transparent 4-channel RGBA PNG background (background=TRANSPARENT).
+  transparent: bool = False
+  # Specialized image task: direct upsampling ("upscale") or editable SVG ("svg_layering").
+  task: Task | None = None
+  resolution: str | None = None
   aspect_ratio: AspectRatio | None = None
   n: int = 1
   quality: Quality | None = None
@@ -42,6 +55,18 @@ class GenerateRequest(BaseModel):
   # Diverse + batch (Gemini only): the single request instructs the model to make
   # its n outputs deliberately different.
   diverse: bool = False
+
+  @field_validator("resolution")
+  @classmethod
+  def _validate_resolution(cls, value: str | None) -> str | None:
+    if value is None or value in _RESOLUTION_TIERS:
+      return value
+    m = _CUSTOM_SIZE_RE.fullmatch(value.strip())
+    if m and int(m.group(1)) > 0 and int(m.group(2)) > 0:
+      return f"{int(m.group(1))}x{int(m.group(2))}"
+    raise ValueError(
+      f"resolution must be one of {sorted(_RESOLUTION_TIERS)} or WIDTHxHEIGHT, got {value!r}"
+    )
 
 
 class Usage(BaseModel):
@@ -86,9 +111,12 @@ class IImageGen(ABC):
   max_parallel: int = 5
 
   @abstractmethod
-  def _generate_single_image(self, req: GenerateRequest, i: int) -> Path | tuple[Path, Usage | None]:
-    """Generate exactly one image. Index `i` is used to derive numbered output paths.
-    Providers whose API reports token usage return it with the path."""
+  def _generate_single_image(
+    self, req: GenerateRequest, i: int,
+  ) -> Path | list[Path] | tuple[Path | list[Path], Usage | list[Usage | None] | None]:
+    """Generate one variant (usually 1 file, or multiple files for layer splits / SVG+preview /
+    multi-input upscale). Index `i` is used to derive numbered output paths. Providers whose
+    API reports token usage return it (or one Usage per internal call) with the path(s)."""
 
   def _generate_batch(self, req: GenerateRequest) -> list[Path] | tuple[list[Path], Usage | None]:
     """Generate all n images in ONE API request. Only providers with a server-side
@@ -96,24 +124,27 @@ class IImageGen(ABC):
     raise RuntimeError(f"provider does not support --mode batch for {req.model!r}")
 
   @staticmethod
-  def _with_usage(made):
-    """Split a provider's return into (paths-or-path, usage); usage is None when not reported."""
-    return made if isinstance(made, tuple) else (made, None)
+  def _with_usage(made) -> tuple[list[Path], list[Usage | None]]:
+    """Normalize a provider's return into (list[Path], list[Usage | None])."""
+    raw_paths, raw_usage = made if isinstance(made, tuple) else (made, None)
+    paths = [raw_paths] if isinstance(raw_paths, Path) else list(raw_paths)
+    usages = list(raw_usage) if isinstance(raw_usage, list) else [raw_usage]
+    return paths, usages
 
   @abstractmethod
   def probe(self, model: str, region: str | None = None) -> ProbeResult: ...
 
   def generate(self, req: GenerateRequest) -> GenerateResult:
     if req.mode == "batch" and req.n > 1:
-      paths, usage = self._with_usage(self._generate_batch(req))
-      return GenerateResult(paths=paths, model_used=req.model, usage=[usage])
+      paths, usages = self._with_usage(self._generate_batch(req))
+      return GenerateResult(paths=paths, model_used=req.model, usage=usages)
     if req.n == 1:
-      path, usage = self._with_usage(self._generate_single_image(self.req_for_index(req, 0), 0))
-      return GenerateResult(paths=[path], model_used=req.model, usage=[usage])
+      paths, usages = self._with_usage(self._generate_single_image(self.req_for_index(req, 0), 0))
+      return GenerateResult(paths=paths, model_used=req.model, usage=usages)
     # Run variants independently: a batch tool should keep the images that succeeded
     # rather than discard everything (and orphan already-written files) on one failure.
-    results: dict[int, Path] = {}
-    usages: dict[int, Usage | None] = {}
+    results: dict[int, list[Path]] = {}
+    usages_by_idx: dict[int, list[Usage | None]] = {}
     errors: dict[int, Exception] = {}
     with ThreadPoolExecutor(max_workers=min(req.n, self.max_parallel)) as ex:
       futures = {ex.submit(self._generate_single_image, self.req_for_index(req, i), i): i
@@ -121,17 +152,25 @@ class IImageGen(ABC):
       for future in as_completed(futures):
         i = futures[future]
         try:
-          results[i], usages[i] = self._with_usage(future.result())
+          results[i], usages_by_idx[i] = self._with_usage(future.result())
         except Exception as e:  # noqa: BLE001 — re-raised (all-fail) or reported (partial) below
           errors[i] = e
     if not results:
       raise errors[min(errors)]  # all variants failed — surface the first (keeps provider-friendly mapping)
-    ordered_paths = [results[i] for i in sorted(results)]
+    ordered_paths: list[Path] = []
+    ordered_indices: list[int] = []
+    for i in sorted(results):
+      for p in results[i]:
+        ordered_paths.append(p)
+        ordered_indices.append(i)
     error_msgs = [f"#{i + 1}: {type(errors[i]).__name__}: {errors[i]}" for i in sorted(errors)]
     # A failed call may still have been billed, and its usage is lost with the error: a None
     # for it leaves the generation's usage-priced cost unknown, so the estimate is recorded.
+    flat_usages: list[Usage | None] = []
+    for i in range(req.n):
+      flat_usages.extend(usages_by_idx[i] if i in usages_by_idx else [None])
     return GenerateResult(paths=ordered_paths, model_used=req.model, errors=error_msgs,
-                          indices=sorted(results), usage=[usages.get(i) for i in range(req.n)])
+                          indices=ordered_indices, usage=flat_usages)
 
   @staticmethod
   def req_for_index(req: GenerateRequest, i: int) -> GenerateRequest:

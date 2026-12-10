@@ -12,8 +12,9 @@ dependencies = [
   # directly because cli.py imports it (not transitively via typer).
   "typer>=0.12,<0.26",
   "click>=8.1",
-  # 1.51 added GenerateContentConfig.thinking_level, used by Gemini 3.1 Flash Image.
-  "google-genai>=1.51",
+  # 3.9 adds Nano Banana 3 image_config.task (UPSCALE/SVG_LAYERING), background (TRANSPARENT),
+  # and Part.image_metadata (BASE_IMAGE/MASK).
+  "google-genai>=3.9",
   "openai>=1.50",
   "rich>=13",
   "pillow>=10",

@@ -12,6 +12,7 @@ Adding a provider: subclass `Provider`, add its `AuthProfile` classes, register 
 """
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -29,6 +30,46 @@ ALL_ASPECTS: frozenset[str] = frozenset({
   "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9",
 })
 
+_CUSTOM_SIZE_RE = re.compile(r"^(\d+)[xX](\d+)$")
+# Nano Banana 3 custom WIDTHxHEIGHT bounds (~512x512 / 0.26 MP to ~2048x2048 / 4.2 MP, ratio 1:8..8:1).
+CUSTOM_SIZE_MIN_EDGE = 64
+CUSTOM_SIZE_MIN_PIXELS = 262_144
+CUSTOM_SIZE_MAX_PIXELS = 4_250_000
+CUSTOM_SIZE_MAX_RATIO = 8.0
+
+
+def parse_custom_size(value: str | None) -> tuple[int, int] | None:
+  """Return (width, height) when `value` has the form WIDTHxHEIGHT, else None."""
+  if not value:
+    return None
+  m = _CUSTOM_SIZE_RE.fullmatch(value.strip())
+  if not m:
+    return None
+  return int(m.group(1)), int(m.group(2))
+
+
+def normalize_resolution(value: str | None) -> str | None:
+  """Canonicalize custom WxH strings to lowercase 'WxH'; leave named tiers unchanged."""
+  parsed = parse_custom_size(value)
+  if parsed is not None:
+    return f"{parsed[0]}x{parsed[1]}"
+  return value
+
+
+def custom_size_error(width: int, height: int) -> str | None:
+  """Return an error string when custom WIDTHxHEIGHT falls outside supported bounds, else None."""
+  if width < CUSTOM_SIZE_MIN_EDGE or height < CUSTOM_SIZE_MIN_EDGE:
+    return f"custom size {width}x{height} is too small (min side {CUSTOM_SIZE_MIN_EDGE}px)."
+  area = width * height
+  if area < CUSTOM_SIZE_MIN_PIXELS:
+    return f"custom size {width}x{height} ({area:,} px) is below the ~0.26 MP minimum (~512x512)."
+  if area > CUSTOM_SIZE_MAX_PIXELS:
+    return f"custom size {width}x{height} ({area:,} px) exceeds the ~4.2 MP maximum (~2048x2048)."
+  ratio = max(width, height) / min(width, height)
+  if ratio > CUSTOM_SIZE_MAX_RATIO:
+    return f"custom size {width}x{height} exceeds the 1:8 to 8:1 aspect ratio range."
+  return None
+
 
 @dataclass(frozen=True)
 class Capabilities:
@@ -38,6 +79,11 @@ class Capabilities:
   qualities: tuple[str, ...] = ()
   thinking_levels: tuple[str, ...] = ()
   batch: bool = False                 # supports --mode batch (one n-image request)
+  custom_size: bool = False           # supports custom WIDTHxHEIGHT in --resolution
+  transparent: bool = False           # supports --transparent (RGBA background=TRANSPARENT)
+  mask_edit: bool = False             # supports --mask (BASE_IMAGE + binary PNG MASK)
+  svg_layering: bool = False          # supports --svg (editable layered SVG output)
+  upscale_resolutions: frozenset[str] = frozenset()  # supports `genimg upscale` tiers
   max_inputs: int | None = None
   input_exts: frozenset[str] | None = None
   max_input_mb: float | None = None
@@ -47,6 +93,9 @@ class Capabilities:
   default_aspect: str | None = None
 
   def supports_size(self, resolution: str | None, aspect: str | None) -> bool:
+    parsed = parse_custom_size(resolution)
+    if parsed is not None:
+      return self.custom_size and aspect is None and custom_size_error(*parsed) is None
     if self.sizes:
       return (resolution or self.default_resolution or "1K",
               aspect or self.default_aspect or "1:1") in self.sizes

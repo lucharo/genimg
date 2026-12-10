@@ -56,7 +56,7 @@ from genimg.registry import all_canonical
 known = {s.model_id for s in all_canonical().values()}
 for name, client in [("openai", openai.get_client()), ("google", google.get_client())]:
     listed = listed_model_ids(client.models.list())
-    new = {m for m in listed if "image" in m and "/" not in m} - known
+    new = {m for m in listed if ("image" in m or "nano-banana" in m) and "/" not in m} - known
     print(name, sorted(new))
 ```
 
