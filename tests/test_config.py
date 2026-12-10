@@ -49,12 +49,23 @@ def test_save_is_atomic_and_leaves_no_temp_file(config_dir):
   assert sorted(p.name for p in config_dir.iterdir()) == ["config.toml"]
 
 
+@pytest.fixture
+def posix_host(monkeypatch):
+  """Run as a POSIX host whatever the real one is, so these pass on a Windows runner too."""
+  monkeypatch.setattr(config, "_WINDOWS", False)
+
+
+@pytest.fixture
+def windows_host(monkeypatch):
+  monkeypatch.setattr(config, "_WINDOWS", True)
+
+
 @pytest.mark.parametrize("editor,argv", [
   ("code --wait", ["code", "--wait"]),
   ('"/Applications/My Editor/bin/edit" -w', ["/Applications/My Editor/bin/edit", "-w"]),
   ("", ["vi"]),
 ])
-def test_editor_command_is_split_like_a_shell_would(config_dir, monkeypatch, editor, argv):
+def test_editor_command_is_split_like_a_shell_would(config_dir, posix_host, monkeypatch, editor, argv):
   monkeypatch.setenv("EDITOR", editor)
   calls = []
   monkeypatch.setattr("subprocess.run", lambda cmd, **kw: calls.append(cmd))
@@ -62,7 +73,7 @@ def test_editor_command_is_split_like_a_shell_would(config_dir, monkeypatch, edi
   assert calls == [[*argv, str(config_dir / "config.toml")]]
 
 
-def test_editor_that_names_an_existing_file_is_one_argument(config_dir, monkeypatch, tmp_path):
+def test_editor_that_names_an_existing_file_is_one_argument(config_dir, posix_host, monkeypatch, tmp_path):
   editor = tmp_path / "My Editor" / "edit"
   editor.parent.mkdir()
   editor.touch()
@@ -78,15 +89,17 @@ def test_editor_that_names_an_existing_file_is_one_argument(config_dir, monkeypa
   r'"C:\Program Files\Microsoft VS Code\bin\code.cmd" --wait',
   r'code --wait --user-data-dir="C:\Editor Data"',
 ])
-def test_windows_editor_command_line_reaches_the_editor_unsplit(editor):
+def test_windows_editor_command_line_reaches_the_editor_unsplit(windows_host, monkeypatch, editor):
+  # `C:\Windows\System32\notepad.exe` exists on a real Windows host, and an existing file is
+  # one argument (tested above): this test is about command lines, so no editor is a file.
+  monkeypatch.setattr(config.os.path, "isfile", lambda path: False)
   # CreateProcess hands the editor its own command line, so Windows quoting survives intact.
-  assert config._editor_command(editor, windows=True) == editor
+  assert config._editor_command(editor) == editor
 
 
-def test_windows_editor_runs_as_one_command_line_with_the_config_path_quoted(config_dir, monkeypatch):
+def test_windows_editor_runs_as_one_command_line_with_the_config_path_quoted(config_dir, windows_host, monkeypatch):
   editor = r'code --wait --user-data-dir="C:\Editor Data"'
   monkeypatch.setenv("EDITOR", editor)
-  monkeypatch.setattr(config, "_editor_command", lambda e: e)
   calls = []
   monkeypatch.setattr("subprocess.run", lambda cmd, **kw: calls.append(cmd))
   config.open_in_editor()

@@ -78,13 +78,13 @@ def make_id(prompt: str, model_id: str) -> str:
 
 
 def auto_output_path(gen_id: str, suffix: str = ".png") -> Path:
-  """Path under ~/.genimg/generations/ when user doesn't pass -o."""
-  GEN_DIR.mkdir(parents=True, exist_ok=True)
+  """Path under ~/.genimg/generations/ when user doesn't pass -o. Only a path: the writer creates
+  the folder, so a dry run leaves no trace."""
   return GEN_DIR / f"{gen_id}{suffix}"
 
 
 def auto_grid_path(gen_id: str) -> Path:
-  GRID_DIR.mkdir(parents=True, exist_ok=True)
+  """Path under ~/.genimg/grids/; `grid.render` creates the folder when it writes."""
   return GRID_DIR / f"{gen_id}.html"
 
 

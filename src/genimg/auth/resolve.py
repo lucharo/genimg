@@ -46,6 +46,12 @@ def resolve(provider_name: str, *, profile_name: str | None = None, force_mode: 
         f"profile {profile_name!r} is for provider {table.get('provider')!r}, "
         f"but the selected model needs {provider_name!r}."
       )
+    if force_mode is not None and table.get("auth") != force_mode:
+      # A flag is never dropped: `--profile` and `--auth` naming different modes is a conflict.
+      raise RuntimeError(
+        f"--auth {force_mode} conflicts with profile {profile_name!r} (auth = {table.get('auth')!r}). "
+        f"Drop --auth, or pick a profile with auth = {force_mode!r}."
+      )
     try:
       return profile_from_table(provider.modes, profile_name, table)
     except ValueError as e:

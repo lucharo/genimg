@@ -13,7 +13,13 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-from openai import APIStatusError, AuthenticationError, NotFoundError
+from openai import (
+  APIConnectionError,
+  APIStatusError,
+  APITimeoutError,
+  AuthenticationError,
+  NotFoundError,
+)
 
 from ..auth import openai as auth_openai
 from ..auth.base import AuthProfile
@@ -276,6 +282,14 @@ class OpenAIImageGen(IImageGen):
       ) from e
     except APIStatusError as e:
       raise RuntimeError(f"OpenAI API error {e.status_code}: {str(e)[:200]}") from e
+    except APITimeoutError as e:
+      attempts = auth_openai.MAX_RETRIES + 1
+      raise RuntimeError(
+        f"OpenAI sent no image within {auth_openai.REQUEST_TIMEOUT_SECONDS:.0f}s, {attempts} attempts; "
+        "the endpoint may be stalled. Run the command again, or try a lower -q or -r."
+      ) from e
+    except APIConnectionError as e:
+      raise RuntimeError(f"Could not reach the OpenAI endpoint: {str(e)[:200]}") from e
 
   def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
     resp = self._request(req)
