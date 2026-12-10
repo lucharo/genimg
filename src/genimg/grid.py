@@ -51,7 +51,9 @@ _HTML = '''<!DOCTYPE html>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#1a1a1a;color:#fff;min-height:100vh;padding:20px}
+  :root{color-scheme:dark}
   h1{text-align:center;margin-bottom:10px;font-weight:400;color:#888;font-size:14px}
+  h1 code{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:#2a2a2a;padding:1px 5px;border-radius:4px;color:#ccc}
   .toast{position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#4CAF50;color:#fff;padding:12px 24px;border-radius:8px;opacity:0;transition:opacity .3s;z-index:1000;font-size:14px}
   .toast.show{opacity:1}
   .instructions{text-align:center;margin-bottom:16px;color:#666;font-size:13px}
@@ -93,6 +95,7 @@ _HTML = '''<!DOCTYPE html>
   .info .k{color:#888;min-width:120px;flex-shrink:0}
   .info .v{color:#ddd;word-break:break-word}
   .info .row.cost .v{color:#4CAF50;font-weight:600}
+  .info .row.said .v{white-space:pre-wrap;max-height:16em;overflow:auto}
   /* tournament: entry point */
   .viewbar{flex-wrap:wrap;align-items:center}
   .t-entry{margin-left:auto;display:flex;align-items:center;gap:6px;position:relative}
@@ -105,6 +108,8 @@ _HTML = '''<!DOCTYPE html>
   .btn:active,.viewbar button:active,.t-pick:active,.t-info:active{transform:scale(.97)}
   .btn,.viewbar button{transition:background .2s,color .2s,transform 160ms ease-out}
   .btn:disabled{opacity:.4;cursor:default;background:#333;color:#ccc;border-color:#555}
+  .viewbar button:disabled{opacity:.45;cursor:not-allowed}
+  .viewbar button:disabled:active{transform:none}
   /* tournament: dialog */
   body:has(dialog[open]){overflow:hidden}
   .tourney{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:16px 20px 20px;background:#1a1a1a;color:#fff;overflow:auto}
@@ -161,9 +166,54 @@ _HTML = '''<!DOCTYPE html>
     .t-podium{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
     .t-podium .p1{grid-column:1 / -1}
   }
+  /* Light theme: follows the system setting, like Draw Studio. Accents use a darker green so
+     white-on-green and green-on-white text stay readable on light grounds. */
+  @media (prefers-color-scheme:light){
+    :root{color-scheme:light}
+    body,.tourney{background:#f4f4f4;color:#1a1a1a}
+    h1{color:#555}
+    h1 code{background:#e6e6e6;color:#222}
+    .instructions{color:#666}
+    .promptbox{background:#fff;border-color:#ddd;color:#222}
+    .viewbar button{background:#fff;border-color:#ccc;color:#444}
+    .viewbar button.active{background:#2e7d32;color:#fff;border-color:#2e7d32}
+    .viewbar .t-open{border-color:#2e7d32;color:#1b5e20}
+    .viewbar .t-info{background:#fff;border-color:#bbb;color:#555}
+    .t-tip{background:#fff;border-color:#ddd;color:#222;box-shadow:0 12px 28px rgba(0,0,0,.15)}
+    .card,.stage,.info,.t-place{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+    .card:hover{box-shadow:0 12px 24px rgba(0,0,0,.15)}
+    .card .delta,.car-bar .car-delta,.t-cap .t-model,.t-place .t-model{color:#33691e}
+    .card .filename,.car-bar .car-filename{color:#666}
+    .car-bar .counter{color:#555}
+    .card .rank,.toast{background:#2e7d32}
+    .btn:hover,.nav:hover{background:#2e7d32;color:#fff;border-color:#2e7d32}
+    .btn,.btn:disabled{background:#f0f0f0;border-color:#ccc;color:#333}
+    .info .row{border-bottom-color:#e6e6e6}
+    .info .k{color:#666}
+    .info .v{color:#222}
+    .info .row.cost .v{color:#2e7d32}
+    .t-status span,.t-top3 small,.t-medal{color:#666}
+    .t-top3{color:#333}
+    .t-bar{background:#ddd}
+    .t-bar i{background:#2e7d32}
+    .t-pick{background:#fff;border-color:#ddd;color:#222}
+    .t-pick img,.t-place img{background:#eee}
+    .t-cap kbd{background:#f4f4f4;border-color:#bbb;color:#333}
+    .t-vs,.t-hint{color:#777}
+    .t-place figcaption{color:#222}
+    .t-place.p1 .t-medal{color:#2e7d32}
+    .t-third{border-color:#bbb;color:#555}
+    .t-third small{color:#888}
+    .t-third:hover{border-color:#2e7d32;color:#1a1a1a}
+    .t-actions .primary{background:#2e7d32;border-color:#2e7d32}
+    .t-history{background:#fff;border-color:#ddd;color:#444}
+    .t-history summary{color:#333}
+    .t-history b{color:#111}
+  }
+  @media (hover:hover) and (pointer:fine) and (prefers-color-scheme:light){.t-pick:hover{border-color:#2e7d32}}
   @media (prefers-reduced-motion:reduce){.t-tip,.t-bar i{transition:opacity 150ms}.t-tip{transform:none}}
 </style></head><body>
-<h1>Click image to copy to clipboard | Click "Copy Text" for selection text</h1>
+<h1>__HEADER__</h1>
 <p class="instructions">Paste directly into slides or back into the conversation</p>
 __PROMPT_TOP__
 <div class="viewbar">
@@ -227,7 +277,7 @@ __TOURNEY_DIALOG__
       navigator.clipboard.writeText(text).then(()=>showToast('Copied: '+label)).catch(()=>fallbackCopyText(text,label))
     } else {fallbackCopyText(text,label)} return false}
   function fallbackCopyText(text,label){const ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.left='-9999px';document.body.appendChild(ta);ta.select();document.execCommand('copy');document.body.removeChild(ta);showToast('Copied: '+label)}
-  async function copyImage(img,label){try{const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;c.getContext('2d').drawImage(img,0,0);const b=await new Promise(r=>c.toBlob(r,'image/png'));await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);showToast('Image copied: '+label)}catch(err){showToast('Copy failed — try the button');console.error(err)}}
+  async function copyImage(img,label){try{const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;c.getContext('2d').drawImage(img,0,0);const b=await new Promise(r=>c.toBlob(r,'image/png'));await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);showToast('Image copied: '+label)}catch(err){showToast("Couldn't copy the image; right-click it and choose Copy Image");console.error(err)}}
 
   function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
   function buildGrid(){
@@ -280,7 +330,7 @@ __TOURNEY_DIALOG__
   // order. Byes go to the first seeds so no first-round slot is bye-vs-bye, which keeps every
   // later match real: a winner costs exactly n-1 picks. With top3 and two real semifinals, the
   // semifinal losers play one more match after the final; with n=3 third place is free.
-  function roundName(slots){return slots===2?'Final':slots===4?'Semifinal':slots===8?'Quarterfinal':'Round of '+slots}
+  function roundName(slots,field){return slots===2?'Final':slots===4?'Semifinal':slots===8?'Quarterfinal':'Round of '+field}
   function bracket(order,picks,top3){
     const n=order.length;let size=1;while(size<n)size*=2;
     const byes=size-n;let pairs=[],k=0;
@@ -293,7 +343,8 @@ __TOURNEY_DIALOG__
       used++;played.push({a,b,winner:p,loser:p===a?b:a,round});return p;
     }
     for(;;){
-      const winners=pairs.map(([a,b])=>b===null?a:play(a,b,roundName(slots)));
+      // The first round is named by how many images entered it (byes make up the slots).
+      const winners=pairs.map(([a,b])=>b===null?a:play(a,b,roundName(slots,slots===size?n:slots)));
       if(current)break;
       if(winners.length===1){champion=winners[0];break;}
       pairs=[];for(let i=0;i<winners.length;i+=2)pairs.push([winners[i],winners[i+1]]);
@@ -424,6 +475,13 @@ def _js(value: Any) -> str:
           .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
 
 
+def _header(copy_format: str) -> str:
+  """Page header: what a click copies, with the Copy Text format shown as it will paste."""
+  sample = copy_format.format(label="#N", filename="file", path="path")
+  return (f"Click an image to copy it. Copy Text copies <code>{html.escape(sample)}</code> "
+          "for your agent.")
+
+
 def _prompt_top(meta: dict[str, Any] | None) -> str:
   """Collapsible prompt block, hidden by default, with a Show prompt toggle."""
   prompt = (meta or {}).get("prompt")
@@ -438,7 +496,7 @@ def _prompt_top(meta: dict[str, Any] | None) -> str:
 
 
 # Tournament bounds: a pairwise bracket earns its keep from 3 images (issue #22); past 20 the
-# page shows no entry point, since the grid has no selection to narrow the field with.
+# entry point is disabled, since the grid has no selection to narrow the field with.
 TOURNEY_MIN, TOURNEY_MAX = 3, 20
 # Issue #22's estimate: eight images, seven picks, about a minute.
 _SECS_PER_PICK = 8
@@ -450,9 +508,18 @@ def _tourney_eta(n: int) -> str:
 
 
 def _tourney_entry(n: int) -> str:
-  """Viewbar button plus a hover/focus explainer; empty outside the tournament bounds."""
+  """Viewbar button plus a hover/focus explainer. Outside the tournament bounds the button is
+  disabled and the explainer says why, so the missing feature is not a mystery."""
   if not TOURNEY_MIN <= n <= TOURNEY_MAX:
-    return ""
+    return (
+      '<span class="t-entry">'
+      f'<button id="btn-tourney" class="t-open" disabled title="Needs {TOURNEY_MIN}\u2013{TOURNEY_MAX} images" '
+      'aria-describedby="t-tip">Tournament</button>'
+      '<button type="button" class="t-info" aria-label="Why is the tournament off?" aria-describedby="t-tip">i</button>'
+      f'<span role="tooltip" id="t-tip" class="t-tip">The tournament needs {TOURNEY_MIN}\u2013{TOURNEY_MAX} images; '
+      f'this grid has {n}.</span>'
+      '</span>'
+    )
   return (
     '<span class="t-entry">'
     '<button id="btn-tourney" class="t-open" onclick="openTourney()">Tournament</button>'
@@ -514,34 +581,40 @@ def _info_panel(meta: dict[str, Any] | None, cost: float | None, estimate: bool 
 
   meta = meta or {}
   model = " · ".join(str(v) for v in (meta.get("alias"), meta.get("model_id")) if v)
-  rows: list[tuple[str, Any, bool]] = [
-    ("model", model or None, False),
-    ("provider", meta.get("provider"), False),
-    ("billing", pricing.billing_label(meta) if meta else None, False),
-    ("reported generator", provenance.describe(meta["outputs"]) + " (C2PA, unverified)" if "api_equivalent_cost" in meta else None, False),
-    ("API equivalent", pricing.format_equivalent(meta["api_equivalent_cost"]) + " (theoretical, rough, output only)" if "api_equivalent_cost" in meta else None, False),
-    ("edit input", Path(meta["input"]).name if meta.get("input") else None, False),
+  rows: list[tuple[str, Any, str]] = [
+    ("model", model or None, ""),
+    ("provider", meta.get("provider"), ""),
+    ("billing", pricing.billing_label(meta) if meta else None, ""),
+    ("reported generator", provenance.describe(meta["outputs"]) + " (C2PA, unverified)" if "api_equivalent_cost" in meta else None, ""),
+    ("API equivalent", pricing.format_equivalent(meta["api_equivalent_cost"]) + " (theoretical, rough, output only)" if "api_equivalent_cost" in meta else None, ""),
+    ("edit input", Path(meta["input"]).name if meta.get("input") else None, ""),
   ]
   rows.extend(
-    (f"reference {i}", Path(ref).name, False)
+    (f"reference {i}", Path(ref).name, "")
     for i, ref in enumerate(meta.get("refs") or [], start=1)
   )
   rows.extend([
-    ("n", meta.get("n"), False),
-    ("mode", meta.get("mode"), False),
-    ("diverse", _diverse_note(meta), False),
-    ("quality", meta.get("quality"), False),
-    ("resolution", meta.get("resolution"), False),
-    ("aspect ratio", meta.get("aspect_ratio"), False),
-    ("time", meta.get("time"), False),
+    ("n", meta.get("n"), ""),
+    ("mode", meta.get("mode"), ""),
+    ("diverse", _diverse_note(meta), ""),
+    ("quality", meta.get("quality"), ""),
+    ("resolution", meta.get("resolution"), ""),
+    ("aspect ratio", meta.get("aspect_ratio"), ""),
+    ("time", meta.get("time"), ""),
   ])
+  # What the model said beside each image (Gemini), labelled with the card's number: its
+  # thought summaries (--thoughts) first, then its answer.
+  for i, out in enumerate(meta.get("outputs") or [], start=1):
+    if isinstance(out, dict):
+      rows.append((f"thoughts #{i}", out.get("thoughts"), " said"))
+      rows.append((f"model text #{i}", out.get("text"), " said"))
   if cost is not None:
-    rows.append(("est. cost" if estimate else "cost", f"${cost:.2f}" if estimate else f"${cost:.4f}", True))
+    rows.append(("est. cost" if estimate else "cost", f"${cost:.2f}" if estimate else f"${cost:.4f}", " cost"))
   html_rows = "".join(
-    f'<div class="row{" cost" if is_cost else ""}">'
+    f'<div class="row{css}">'
     f'<span class="k">{html.escape(k)}</span>'
     f'<span class="v">{html.escape(str(v))}</span></div>'
-    for k, v, is_cost in rows if v is not None and v != ""
+    for k, v, css in rows if v is not None and v != ""
   )
   return f'<div class="info">{html_rows}</div>' if html_rows else ""
 
@@ -598,6 +671,7 @@ def render(images: list[Path], output: Path, *, embed: bool = True,
     cost = None
 
   html_doc = (_HTML
+              .replace("__HEADER__", _header(copy_format))
               .replace("__PROMPT_TOP__", _prompt_top(meta))
               .replace("__INFO_PANEL__", _info_panel(meta, cost, estimate=cost_is_estimate))
               .replace("__TOURNEY_ENTRY__", _tourney_entry(len(images)))

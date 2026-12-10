@@ -174,13 +174,13 @@ class DiverseCliTests(unittest.TestCase):
   def test_diverse_without_n_errors_fast(self) -> None:
     result, captured, _ = self._invoke_diverse(["prompt", "-m", "oai:gi2", "-d"])
     self.assertEqual(result.exit_code, 1)
-    self.assertIn("--diverse requires -n >= 2", result.output)
+    self.assertIn("--diverse needs -n 2 or more", result.output)
     self.assertEqual(captured, [])  # no API call
 
   def test_diverse_with_n1_errors_fast(self) -> None:
     result, captured, _ = self._invoke_diverse(["prompt", "-m", "oai:gi2", "-n", "1", "-d"])
     self.assertEqual(result.exit_code, 1)
-    self.assertIn("--diverse requires -n >= 2", result.output)
+    self.assertIn("--diverse needs -n 2 or more", result.output)
     self.assertEqual(captured, [])
 
   def test_diverse_passes_distinct_variants_and_records_deltas(self) -> None:

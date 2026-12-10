@@ -1,6 +1,7 @@
 """Model registry: aliases → canonical (provider, model_id, region, quality_rank)."""
 from __future__ import annotations
 
+import difflib
 from dataclasses import dataclass
 
 
@@ -92,12 +93,14 @@ def resolve(name: str) -> tuple[str, ModelSpec]:
        lets a brand-new same-shape model work via its full id without a registry edit.
   """
   seen: set[str] = set()
-  key = name
-  if key in _RETIRED_IMAGEN_ALIASES or key.lower().startswith("imagen-"):
+  key = name.strip()
+  if key.lower() in _RETIRED_IMAGEN_ALIASES or key.lower().startswith("imagen-"):
     raise _retired_imagen_error()
   # Checked before structural inference, which would otherwise accept this gemini-*-image id.
   if key.lower().startswith("gemini-2.5-flash-image"):
     raise _retired_gemini_25_error()
+  # Aliases and registered ids match whatever the case (`-m OAI:GI2`, `-m GPT-IMAGE-2`).
+  key = _lower_keys().get(key.lower(), key)
   while key in _REGISTRY:
     if key in seen:
       raise ValueError(f"alias cycle for {name!r}")
@@ -107,15 +110,83 @@ def resolve(name: str) -> tuple[str, ModelSpec]:
       return key, val
     key = val
   for alias, val in _REGISTRY.items():
-    if isinstance(val, ModelSpec) and val.model_id == name:
+    if isinstance(val, ModelSpec) and val.model_id.lower() == key.lower():
       return alias, val
-  inferred = _infer_spec(name)
+  inferred = _infer_spec(key)
   if inferred is not None:
-    return name, inferred
+    return key, inferred
+  close = suggest(name)
+  hint = f" Did you mean {close}?" if close else ""
   raise ValueError(
-    f"unknown model {name!r}. Run `genimg models` to see aliases, or pass a full provider "
-    f"model id (gpt-image-*, gemini-*-image or gemini-nano-banana-*)."
+    f"unknown model {name!r}.{hint} Known aliases: {', '.join(short_aliases())}. "
+    f"A full provider model id (gpt-image-*, gemini-*-image or gemini-nano-banana-*) is sent as-is."
   )
+
+
+def _lower_keys() -> dict[str, str]:
+  return {k.lower(): k for k in _REGISTRY}
+
+
+def is_registered(name: str) -> bool:
+  """True for a registry alias or a registered model id, False for a passthrough id that only
+  matched a provider's id shape (or for an unknown name)."""
+  lowered = name.strip().lower()
+  return lowered in _lower_keys() or any(
+    isinstance(v, ModelSpec) and v.model_id.lower() == lowered for v in _REGISTRY.values())
+
+
+def short_alias(canonical_alias: str) -> str:
+  """The shortest name for a canonical entry: `oai:gi2` for `oai:gpt-image-2`."""
+  return min([canonical_alias, *aliases_for(canonical_alias)], key=lambda a: (len(a), a))
+
+
+def short_aliases() -> list[str]:
+  """One short name per model, best first within each provider."""
+  ordered = sorted(all_canonical().items(), key=lambda kv: (kv[1].provider, -kv[1].quality_rank, kv[0]))
+  return [short_alias(alias) for alias, _ in ordered]
+
+
+def suggest(name: str) -> str | None:
+  """The registry's nearest model to an unknown or passthrough name, as its short alias, else None.
+
+  In order: the name without its provider prefix (`nb2` → `gdm:nb2`), a registered id that starts
+  with the name (`gpt-image-2.5` → `oai:gi2.5`, best-ranked first), then the closest spelling."""
+  lowered = name.strip().lower()
+  if not lowered:
+    return None
+  canonical = all_canonical()
+  target: dict[str, str] = {}  # every alias and registered id, lowercased → canonical alias
+  for key in _REGISTRY:
+    try:
+      target[key.lower()] = resolve_canonical(key)
+    except ValueError:
+      continue
+  for alias, spec in canonical.items():
+    target[spec.model_id.lower()] = alias
+
+  bare = {k.split(":", 1)[1]: v for k, v in target.items() if ":" in k}
+  if lowered in bare:
+    return short_alias(bare[lowered])
+  starts = {v for k, v in target.items() if k.startswith(lowered) and k != lowered}
+  if starts:
+    return short_alias(max(starts, key=lambda a: (canonical[a].quality_rank, a)))
+  close = difflib.get_close_matches(lowered, list(target) + list(bare), n=1, cutoff=0.6)
+  if close:
+    return short_alias(target.get(close[0]) or bare[close[0]])
+  return None
+
+
+def resolve_canonical(alias: str) -> str:
+  """Follow a registry alias chain to its canonical alias (no inference, no id lookup)."""
+  key, seen = alias, set()
+  while isinstance(_REGISTRY.get(key), str):
+    if key in seen:
+      raise ValueError(f"alias cycle for {alias!r}")
+    seen.add(key)
+    key = _REGISTRY[key]
+  if key not in _REGISTRY:
+    raise ValueError(f"unknown alias {alias!r}")
+  return key
 
 
 def all_canonical() -> dict[str, ModelSpec]:

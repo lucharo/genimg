@@ -16,7 +16,7 @@ from typer.testing import CliRunner
 
 from genimg import cli, grid, metadata, providers
 from genimg.generate import generate
-from genimg.interfaces import GenerateRequest
+from genimg.interfaces import GenerateRequest, GenerateResult
 from genimg.providers import base as pbase
 from genimg.providers import google as gp
 from genimg.providers import openai as oai
@@ -674,6 +674,37 @@ class CLIVisionValidationAndSubcommandTests(unittest.TestCase):
     # Custom WxH rejected on upscale.
     bad = self.runner.invoke(cli._app, ["upscale", str(self.a), "-r", "1440x900", "--dry-run"])
     self.assertNotEqual(bad.exit_code, 0)
+
+  def test_upscale_success_prints_provenance_and_exits_zero(self) -> None:
+    out_file = self.tmp / "up_out.png"
+    def fake_gen(req, **_kwargs):
+      _make_png(out_file, (64, 64))
+      return GenerateResult(paths=[out_file], model_used=req.model, cost_usd=0.05)
+
+    with (
+      patch.dict("os.environ", {"GEMINI_API_KEY": "k"}, clear=False),
+      patch.object(cli, "run_generate", side_effect=fake_gen),
+      patch.object(cli.grid_module, "open_in_browser") as mock_open,
+    ):
+      res = self.runner.invoke(cli._app, ["upscale", str(self.a), "-r", "2K", "-o", str(out_file), "--open"])
+    self.assertEqual(res.exit_code, 0, self._buf.getvalue() + (res.output or ""))
+    mock_open.assert_called_once_with(out_file)
+
+  def test_json_dry_run_with_mask_and_example_emits_valid_json_only(self) -> None:
+    import json
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "k"}, clear=False):
+      res_mask = self.runner.invoke(
+        cli._app, ["edit", "-m", "gdm:nb3", "-i", str(self.a), "--mask", str(self.b), "--dry-run", "--json"],
+      )
+      res_ex = self.runner.invoke(
+        cli._app, ["edit", "-m", "gdm:nb3", "-i", str(self.a), "-e", f"{self.a}:{self.b}", "--dry-run", "--json"],
+      )
+    self.assertEqual(res_mask.exit_code, 0, res_mask.output)
+    self.assertEqual(res_ex.exit_code, 0, res_ex.output)
+    parsed_mask = json.loads(res_mask.stdout)
+    parsed_ex = json.loads(res_ex.stdout)
+    self.assertEqual(parsed_mask["model"]["model_id"], "gemini-nano-banana-3")
+    self.assertEqual(parsed_ex["model"]["model_id"], "gemini-nano-banana-3")
 
   def test_metadata_normalizes_mask_and_examples(self) -> None:
     rel = {
