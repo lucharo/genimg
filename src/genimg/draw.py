@@ -1645,6 +1645,9 @@ const BOOT = /*__BOOT__*/;
     let flat=null;
     try{ flat=flatten({includeMask:wantMask, maxEdge:wantMask?1920:2048, nativeScale:Boolean(opts.upscale), transparentBg:Boolean(opts.upscale), noPad:Boolean(opts.upscale||wantMask||opts.transparent||opts.svg||opts.noPad)}); }
     catch(e){ toast("can't export the canvas (a cross-origin image tainted it)"); return; }
+    if(wantMask&&!flat){
+      toast("Mask editing requires a visible image or drawing on the canvas"); return;
+    }
     const prompt=(opts.prompt!=null)?opts.prompt:S.prompt;
     if(!opts.upscale&&!flat&&(!prompt.trim()||prompt===BOOT.defaultPrompt)){
       S.prompt=""; S.promptExpanded=true; renderPrompt();
