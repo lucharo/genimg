@@ -213,7 +213,12 @@ genimg skills path [SKILL]
   of generating. `genimg -- WORD` generates it.
 - An empty prompt exits `2`.
 - A `2` alone does not prove a request reached the provider.
-- Errors, warnings and hints go to stderr; stdout carries the plan and results.
+- An OpenAI or Azure image request that sends nothing back for 300 seconds is tried once more, then
+  fails with exit `2` and a message naming the limit. Codex runs have their own five-minute limit
+  and no retry.
+- Errors go to stderr. A generation also sends its notes, warnings and progress there, so stdout
+  carries only the plan and results. Readouts such as `genimg auth` print their hints on stdout as
+  part of the table.
 - `--json` forms print only JSON on stdout, with absolute paths. Other output is for people and may
   shorten your home directory to `~`.
 

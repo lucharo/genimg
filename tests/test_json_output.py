@@ -214,6 +214,26 @@ class ErrorsGoToStderrTests(unittest.TestCase):
       "auth ✗ No openai auth detected.",
     ])
 
+  def test_without_json_provider_diagnostics_go_to_stderr(self) -> None:
+    with tempfile.TemporaryDirectory() as td:
+      out = Path(td) / "fox.png"
+
+      def fake_generate(*args, **kwargs) -> GenerateResult:
+        out.write_bytes(b"png")
+        print("[genimg/google] rate-limited, retrying in 2s (1/5)")
+        return GenerateResult(paths=[out], model_used="gpt-image-2")
+
+      with patch.object(cli.config, "load", return_value={}), \
+           patch.object(cli.auth_resolve, "info", return_value=_READY_OPENAI), \
+           patch.object(metadata, "META_DIR", Path(td) / "metadata"), \
+           patch.object(cli, "run_generate", side_effect=fake_generate):
+        result = CliRunner().invoke(cli._app, ["a fox", "-m", "oai:gi2", "-o", str(out)])
+
+    self.assertEqual(result.exit_code, 0, result.output)
+    self.assertEqual(result.stderr.strip(), "[genimg/google] rate-limited, retrying in 2s (1/5)")
+    self.assertIn("wrote", result.stdout)
+    self.assertNotIn("rate-limited", result.stdout)
+
   # A real process: a corrupt config.toml is reported by the top-level handler.
 
   def test_a_corrupt_config_leaves_stdout_empty_for_json_commands(self) -> None:
