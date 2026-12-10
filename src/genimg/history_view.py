@@ -207,17 +207,13 @@ def _preview_source(item: HistoryImage) -> Path | None:
   outputs = _output_paths(item.generation)
   raster_siblings = [p for p in outputs if p.suffix.lower() != ".svg" and p.exists()]
   if raster_siblings:
-    # Strip only a trailing generated _layerN / _outK suffix (never an unrelated "_layer" inside the user's stem).
+    # Strip only a trailing generated _layerN / _outK suffix (never an unrelated "_layer" inside the user's stem),
+    # and only return a raster preview belonging to this exact variant.
     base_stem = _TRAILING_OUT_RE.sub("", _TRAILING_LAYER_RE.sub("", item.path.stem))
     exact_prefix = f"{base_stem}_preview"
-    for pred in (
-      lambda p: p.stem == exact_prefix or p.stem.startswith(f"{exact_prefix}_"),
-      lambda p: "_preview" in p.stem,
-      lambda p: True,
-    ):
-      matches = [p for p in raster_siblings if pred(p)]
-      if matches:
-        return matches[0]
+    matches = [p for p in raster_siblings if p.stem == exact_prefix or p.stem.startswith(f"{exact_prefix}_")]
+    if matches:
+      return matches[0]
   return None
 
 

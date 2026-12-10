@@ -550,6 +550,9 @@ class GeminiVisionModesTests(unittest.TestCase):
     )
     n2_items = history_view.flatten_entries([entry_n2])
     self.assertEqual(history_view._preview_source(n2_items[2]), v2_prev.resolve())
+    # If variant 2's preview is removed, never fall back to variant 1's unrelated preview.
+    v2_prev.unlink()
+    self.assertIsNone(history_view._preview_source(n2_items[2]))
 
     # Case 2: Standalone SVG without any raster preview -> returns None instead of passing SVG to Pillow
     svg_only = self.tmp / "vector_only.svg"
