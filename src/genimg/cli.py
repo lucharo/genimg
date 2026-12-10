@@ -428,12 +428,12 @@ def _run(
       f"  [dim]{'input':<7}[/dim]  {_rich_escape(_short_path(input))}", soft_wrap=True
     )
   if mask:
-    console.print(
+    ui.print(
       f"  [dim]{'mask':<7}[/dim]  {_rich_escape(_short_path(mask))}", soft_wrap=True
     )
   for i, (before, after) in enumerate(examples):
     row_label = "example" if i == 0 else ""
-    console.print(
+    ui.print(
       f"  [dim]{row_label:<7}[/dim]  #{i + 1} {_rich_escape(_short_path(before))} → {_rich_escape(_short_path(after))}",
       soft_wrap=True,
     )
@@ -1173,7 +1173,7 @@ def upscale_cmd(
     f"  [dim]cost {cost.format_recorded(meta)}  •  {elapsed:.1f}s  •  meta {meta_path}[/dim]",
     soft_wrap=True,
   )
-  _print_provenance(meta)
+  _print_provenance(meta, console)
   if open_after and result.paths:
     grid_module.open_in_browser(result.paths[0])
 
