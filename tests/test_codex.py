@@ -53,8 +53,11 @@ if mode=='descendant':
   import subprocess
   child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)'])
   (home/'child.pid').write_text(str(child.pid))
+  (home/'ready').touch()  # after child.pid is closed: a test may start its clock now
   sys.exit(0)
-if mode=='timeout':time.sleep(30)
+if mode=='timeout':
+  (home/'ready').touch()  # after calls.jsonl is closed
+  time.sleep(30)
 if mode=='exit':sys.exit(2)
 if mode=='badthread':thread='../unrelated'
 print(json.dumps({'type':'thread.started','thread_id':thread}))
@@ -131,10 +134,11 @@ def test_cli_subscription_generation_and_edit(fake_codex, tmp_path, edit):
 
 
 def _clock_starts_when(ready: Path, monkeypatch) -> None:
-  """Start Codex's time limit once the fake has written `ready`, not when it was spawned.
+  """Start Codex's time limit once the fake has made `ready`, not when it was spawned.
 
   Starting a Python process can take seconds on a loaded machine, so a limit of a fraction of a
-  second counted from the spawn could kill the fake before it recorded anything. The prompt is
+  second counted from the spawn could kill the fake before it recorded anything. The fake makes
+  `ready` only after closing the files a test reads, so none is half written. The prompt is
   written and stdin closed first, since the fake reads stdin before it gets that far.
   """
   class ReadyPopen(subprocess.Popen):
@@ -164,7 +168,7 @@ def test_dispatch_fails_without_overwriting_existing_output(fake_codex, tmp_path
   monkeypatch.setattr(codex, "TIMEOUT_SECONDS", 0.15 if mode == "timeout" else 5)
   if mode == "timeout":
     monkeypatch.setenv("FAKE_CODEX_START_DELAY", "0.5")  # longer than the limit: only the readiness gate passes
-    _clock_starts_when(fake_codex / "calls.jsonl", monkeypatch)
+    _clock_starts_when(fake_codex / "ready", monkeypatch)
   out = tmp_path / "keep.png"
   out.write_bytes(b"keep existing output")
   with pytest.raises(RuntimeError, match=match):
@@ -187,7 +191,7 @@ def test_timeout_kills_descendant_after_parent_exits(fake_codex, tmp_path, monke
   monkeypatch.setenv("FAKE_CODEX_MODE", "descendant")
   monkeypatch.setattr(codex, "TIMEOUT_SECONDS", 0.2)
   monkeypatch.setenv("FAKE_CODEX_START_DELAY", "0.5")  # longer than the limit: only the readiness gate passes
-  _clock_starts_when(fake_codex / "child.pid", monkeypatch)
+  _clock_starts_when(fake_codex / "ready", monkeypatch)
   try:
     with pytest.raises(RuntimeError, match="timed out"):
       generate(GenerateRequest(prompt="circle", model="codex:image", output=tmp_path / "out.png"))
