@@ -112,6 +112,8 @@ class StandInSDServer:
       def _image_item(self) -> dict[str, str]:
         if outer.response_mode == "url":
           return {"url": f"http://127.0.0.1:{outer.port}/files/generated.png"}
+        if outer.response_mode == "url_redirect":
+          return {"url": f"http://127.0.0.1:{outer.port}/files/redirect.png"}
         return {"b64_json": _TINY_PNG_B64}
 
       def _check_auth(self) -> bool:
@@ -135,6 +137,11 @@ class StandInSDServer:
           return
         if self.path == "/v1/models":
           self._send_json(200, {"data": [{"id": mid, "object": "model"} for mid in outer.models]})
+          return
+        if self.path == "/files/redirect.png":
+          self.send_response(302)
+          self.send_header("Location", "/files/generated.png")
+          self.end_headers()
           return
         if self.path == "/files/generated.png":
           self.send_response(200)
@@ -402,7 +409,7 @@ def test_generation_against_server_not_listening_fails_cleanly(isolated_genimg):
 
 def test_server_url_image_response_downloads_png_with_same_origin_auth(isolated_genimg, monkeypatch):
   monkeypatch.setenv("GPU_SERVER_KEY", "url-secret")
-  with StandInSDServer(required_token="url-secret", response_mode="url") as srv:
+  with StandInSDServer(required_token="url-secret", response_mode="url_redirect") as srv:
     _write_server_profile(srv.base_url, key_env="GPU_SERVER_KEY")
     out = isolated_genimg / "from-url.png"
     result = CliRunner().invoke(cli._app, ["a dog", "-m", "server:sd-cpp-local", "-o", str(out)])
@@ -413,9 +420,31 @@ def test_server_url_image_response_downloads_png_with_same_origin_auth(isolated_
     assert img.size == (32, 32)
   assert [(r.method, r.path) for r in srv.requests] == [
     ("POST", "/v1/images/generations"),
+    ("GET", "/files/redirect.png"),
     ("GET", "/files/generated.png"),
   ]
   assert srv.requests[1].headers.get("authorization") == "Bearer url-secret"
+  assert srv.requests[2].headers.get("authorization") == "Bearer url-secret"
+
+
+def test_setup_default_picker_restricts_to_first_server_profile(isolated_genimg, monkeypatch):
+  with StandInSDServer(models=["primary-model"]) as primary, StandInSDServer(models=["secondary-model"]) as secondary:
+    cfg = {
+      "profiles": {
+        "primary": {"provider": "server", "auth": "server", "url": primary.base_url},
+        "secondary": {"provider": "server", "auth": "server", "url": secondary.base_url},
+      }
+    }
+    offered: list[str] = []
+
+    def fake_select(prompt, choices):
+      offered.extend(c.value for c in choices)
+      return SimpleNamespace(ask=lambda: "\0skip")
+
+    monkeypatch.setattr(setup.questionary, "select", fake_select)
+    setup._setup_default_model(cfg)
+
+  assert offered == ["server:primary-model", "\0skip"]
 
 
 def test_malformed_bracketed_url_does_not_crash_auth_or_models(isolated_genimg):

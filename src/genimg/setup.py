@@ -323,8 +323,15 @@ def _setup_default_model(cfg: dict[str, Any]) -> None:
     if spec.provider in configured
   ]
   seen = {alias for alias, _ in models}
-  for alias, spec, probe, _ in discovery.discover_dynamic_models(cfg=cfg):
-    if spec.provider in configured and probe.status == "listed" and alias not in seen:
+  # Only offer dynamic models from each provider's default (first-declared) profile, matching
+  # what auth resolution uses when no --profile flag is passed.
+  default_profiles = {
+    p.name: next(iter(config.profiles_for(p.name, cfg)), None)
+    for p in providers.all_providers() if p.dynamic_models
+  }
+  for alias, spec, probe, prof_name in discovery.discover_dynamic_models(cfg=cfg):
+    if (spec.provider in configured and probe.status == "listed"
+        and prof_name == default_profiles.get(spec.provider) and alias not in seen):
       seen.add(alias)
       models.append((alias, spec))
   if not models:
@@ -439,8 +446,9 @@ def _print_saved(cfg: dict[str, Any]) -> None:
   elif "codex" in configured:
     test_model = " -m codex:image"
   elif "server" in configured:
-    listed = [alias for alias, _, probe, _ in discovery.discover_dynamic_models(cfg=cfg)
-              if probe.status == "listed"]
+    first_profile = next(iter(config.profiles_for("server", cfg)), None)
+    listed = [alias for alias, _, probe, prof_name in discovery.discover_dynamic_models(cfg=cfg)
+              if probe.status == "listed" and prof_name == first_profile]
     test_model = f" -m {listed[0]}" if listed else " -m server:sd-cpp-local"
   else:
     test_model = " -m oai:gi2"

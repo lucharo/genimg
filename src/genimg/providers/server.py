@@ -249,8 +249,8 @@ class ServerImageGen(IImageGen):
 
     timeout = httpx.Timeout(timeout_s, connect=min(auth_server.CONNECT_TIMEOUT_SECONDS, timeout_s))
     try:
-      # Avoid leaking auth headers across cross-origin redirects when sending a Bearer token.
-      resp = httpx.get(img_url, headers=headers, timeout=timeout, follow_redirects=not headers)
+      # httpx strips Authorization on cross-origin redirects while following same-origin ones.
+      resp = httpx.get(img_url, headers=headers, timeout=timeout, follow_redirects=True)
       resp.raise_for_status()
     except httpx.HTTPStatusError as e:
       raise RuntimeError(
