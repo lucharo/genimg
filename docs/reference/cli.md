@@ -35,6 +35,12 @@ genimg "PROMPT" [REF_PATHS...] [OPTIONS]
 | `--region` | | `global`, `us-central1`, … | Google only. Overrides the registry region. |
 | `--project` | | GCP project id | Google Vertex only. |
 
+- Model aliases and option values match whatever the case: `-m OAI:GI2 -r 2k -q HIGH` works.
+- An unknown model fails at once, with the nearest alias. A provider model id genimg's registry does
+  not list (`gpt-image-2.5`) is sent as-is, with a note naming the nearest alias.
+- `--input` and `REF_PATHS` must be image files (`.png .jpg .jpeg .webp .gif .heic .heif .bmp .tif
+  .tiff`; OpenAI takes fewer); a folder
+  or another file type fails before any call.
 - A flag the model cannot use fails before any API call, even with `--dry-run`.
   [Model-specific options](model-options.md) lists each family's flags.
 - A saved default the model cannot use is skipped. A flag you pass is never dropped.
@@ -92,7 +98,7 @@ genimg models clear-default
 | `--refresh` | Probes again instead of reading the cache. |
 | `--aliases` | Adds an aliases column to the table. |
 | `--json` | JSON output. Each model also lists its `aliases`, `resolutions`, `aspect_ratios`, `sizes` (pixel sizes, where the model has a fixed table), `qualities`, `thinking_levels`, `batch`, `max_inputs`, `billing` and `unit_price_usd` (per quality and resolution, at the default aspect ratio). |
-| `set-default ALIAS` | Saves a default, so you can drop `--model`. Takes an alias or a model id. |
+| `set-default ALIAS` | Saves a default, so you can drop `--model`. Takes an alias or a registered model id; add `--force` to save an id the registry does not list. |
 | `get-default` | Prints the saved default. |
 | `clear-default` | Removes it; `--model` is required again. |
 
@@ -155,10 +161,10 @@ genimg draw [PATHS...] \
 
 | Flag | Effect |
 | --- | --- |
-| `PATHS` | Images or folders to load. |
+| `PATHS` | Images or folders to load. A path that does not exist exits `1`. |
 | `--port` | Default `8788`; moves up if busy. |
 | `--host` | Default `127.0.0.1`. Use your LAN or Tailscale IP to draw from a tablet. |
-| `--model`, `-m` | Starting model. Default: your saved default, else `gdm:nb2`. |
+| `--model`, `-m` | Starting model. Default: your saved default, else `gdm:nb2`. An unknown model exits `1`; a model the studio cannot edit with starts on `gdm:nb2` with a warning. |
 | `--no-open` | Does not open the browser. |
 
 !!! warning "`--host` shares your credentials"
@@ -203,6 +209,7 @@ genimg skills path [SKILL]
 | `1` | Usage or config error: bad flag combination, unknown model or profile, auth not ready on `--dry-run` |
 | `2` | The parser rejected the command line, or a generation failed |
 
+- `genimg` with no arguments prints help and exits `0`.
 - A one-word prompt that reads as a command (`help`, `list`, a typo of `models`) exits `2` instead
   of generating. `genimg -- WORD` generates it.
 - An empty prompt exits `2`.

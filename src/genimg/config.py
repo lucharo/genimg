@@ -110,7 +110,10 @@ def clear_default_model() -> None:
   save(data)
 
 
-def _editor_command(editor: str, *, windows: bool = os.name == "nt") -> list[str] | str:
+_WINDOWS = os.name == "nt"
+
+
+def _editor_command(editor: str, *, windows: bool | None = None) -> list[str] | str:
   """$EDITOR as a command. It is a command line (EDITOR="code --wait"), unless it names an existing
   file (a path with spaces). On POSIX it is split like a shell would. On Windows it stays one string
   for CreateProcess, so the editor parses its own arguments the Windows way: backslashes, quoted
@@ -118,7 +121,7 @@ def _editor_command(editor: str, *, windows: bool = os.name == "nt") -> list[str
   import shlex
   if os.path.isfile(editor):
     return [editor]
-  if windows:
+  if _WINDOWS if windows is None else windows:
     return editor
   return shlex.split(editor)
 

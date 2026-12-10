@@ -1,6 +1,7 @@
 # Models
 
-- Pass `--model` an alias below or the provider's own model id.
+- Pass `--model` an alias below or the provider's own model id. An id not listed here is sent as-is,
+  with a note naming the nearest alias.
 - `genimg models` shows which ones your credentials list. It caches for 5 days; `--refresh`
   probes again.
 

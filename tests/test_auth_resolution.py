@@ -99,9 +99,15 @@ class OpenAIResolutionTests(_CleanEnv):
     with self.assertRaisesRegex(RuntimeError, r"openai has no auth mode 'native'; choose azure, direct\."):
       resolve.resolve("openai", force_mode="native", cfg={})
 
-  def test_profile_flag_wins_over_auth_flag(self) -> None:
+  def test_auth_flag_that_disagrees_with_the_named_profile_is_a_conflict(self) -> None:
     cfg = _cfg(az={"provider": "openai", "auth": "azure", "endpoint": "https://x.openai.azure.com"})
-    p = resolve.resolve("openai", profile_name="az", force_mode="direct", cfg=cfg)
+    with self.assertRaisesRegex(RuntimeError, r"^--auth direct conflicts with profile 'az' \(auth = 'azure'\)\. "
+                                r"Drop --auth, or pick a profile with auth = 'direct'\.$"):
+      resolve.resolve("openai", profile_name="az", force_mode="direct", cfg=cfg)
+
+  def test_auth_flag_that_matches_the_named_profile_uses_the_profile(self) -> None:
+    cfg = _cfg(az={"provider": "openai", "auth": "azure", "endpoint": "https://x.openai.azure.com"})
+    p = resolve.resolve("openai", profile_name="az", force_mode="azure", cfg=cfg)
     self.assertEqual((p.mode, p.source), ("azure", "profile:az"))
 
   def test_codex_without_login_reports_its_own_hint(self) -> None:

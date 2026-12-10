@@ -63,11 +63,17 @@ _COMMAND_WORDS = {
 }
 
 
+_RUN_USAGE = '"PROMPT" [REF_PATHS...] [OPTIONS]'
+
+
 class _DefaultGroup(typer.core.TyperGroup):
   """Group that routes unknown first positional to a hidden default command,
   AND merges the default command's option panels into the root help."""
   default_cmd_name = "_run"
-  subcommand_metavar = '"PROMPT" [OPTIONS] | SUBCOMMAND'
+
+  def format_usage(self, ctx, formatter) -> None:
+    # One usage line covering both forms; click's default implies a COMMAND is required.
+    formatter.write_usage(ctx.command_path, f"{_RUN_USAGE} | COMMAND [ARGS]...")
 
   def parse_args(self, ctx, args):
     # `genimg -- WORD` makes WORD a prompt even when it is a command name or a reserved word.
@@ -135,12 +141,12 @@ class _DefaultGroup(typer.core.TyperGroup):
     return ""
 
 
-_ROOT_HELP = """Multi-provider image gen.
+_ROOT_HELP = """Multi-provider image generation.
 
-Usage: genimg "PROMPT" [REF_PATHS...] [OPTIONS]
-       genimg <subcommand> [...]
+REF_PATHS are reference images after the prompt: they steer style and content and are never
+edited. To edit an image, pass it with -i/--input.
 
-First-time setup: `genimg setup`. Subcommands: auth, models, setup, skills, config."""
+First-time setup: `genimg setup`."""
 
 
 def _version_callback(value: bool):
@@ -156,16 +162,32 @@ _app = typer.Typer(
   context_settings={"help_option_names": ["-h", "--help"]},
   add_completion=False,
   invoke_without_command=True,
-  no_args_is_help=True,
 )
 
 
 @_app.callback()
 def _root_callback(
+  ctx: typer.Context,
   version: Annotated[bool | None, typer.Option("--version", callback=_version_callback, is_eager=True,
     help="Show version and exit.")] = None,
 ):
-  pass
+  if ctx.invoked_subcommand is None:  # bare `genimg`: asked for nothing, so help is a success
+    ctx.get_help()
+    raise typer.Exit(0)
+
+
+class _RunContext(click.Context):
+  @property
+  def command_path(self) -> str:
+    # The generate command is hidden: errors and help name `genimg`, never `genimg _run`.
+    return self.parent.command_path if self.parent is not None else "genimg"
+
+
+class _RunCommand(typer.core.TyperCommand):
+  context_class = _RunContext
+
+  def format_usage(self, ctx, formatter) -> None:
+    formatter.write_usage(ctx.command_path, _RUN_USAGE)
 
 
 _PANEL_CORE = "Core"
@@ -174,10 +196,11 @@ _PANEL_GOOGLE = "Google-only (Gemini Image)"
 _PANEL_OPENAI = "OpenAI-only (gpt-image-*)"
 
 
-@_app.command("_run", hidden=True)
+@_app.command("_run", hidden=True, cls=_RunCommand)
 def _run(
   prompt: Annotated[str, typer.Argument(help="Text prompt.")],
-  refs: Annotated[list[Path] | None, typer.Argument(help="Reference image paths (space-separated, after PROMPT).")] = None,
+  refs: Annotated[list[Path] | None, typer.Argument(metavar="REF_PATHS...",
+    help="Reference images (space-separated, after PROMPT): they steer style and content and are never edited.")] = None,
   model: Annotated[str | None, typer.Option("-m", "--model", rich_help_panel=_PANEL_CORE,
     help="Model alias (gdm:nb2, oai:gi2, ...) or canonical id. Defaults to the user-set default; if none, pass -m or run `genimg setup`.")] = None,
   profile: Annotated[str | None, typer.Option("--profile", rich_help_panel=_PANEL_CORE,
@@ -242,9 +265,15 @@ def _run(
     if "\n" in name or "\r" in name:
       _die("--name must be one line")
     name = name.strip() or None
-  diverse = diverse or deltas_arg is not None
+  # Option values match whatever the case: -r 2k, -q HIGH, --mode Batch, --thinking High.
+  resolution, quality, mode, thinking_level, auth = (
+    _norm_resolution(resolution), _norm_word(quality), _norm_word(mode), _norm_word(thinking_level), _norm_word(auth))
+  if deltas_arg is not None and n < 2:
+    _die("--deltas needs -n 2 or more: take #1 keeps the base prompt and each later take gets the "
+         "next delta. Try -n 4 --deltas \"…\".")
   if diverse and n < 2:
-    _die("--diverse requires -n >= 2 (diversity across a single image is meaningless). Try -n 4 -d.")
+    _die("--diverse needs -n 2 or more (diversity across a single image is meaningless). Try -n 4 -d.")
+  diverse = diverse or deltas_arg is not None
   if mode is not None and mode not in ("parallel", "batch"):
     _die(f"--mode must be 'parallel' or 'batch', got {mode!r}")
   custom_pool = None
@@ -256,6 +285,10 @@ def _run(
       custom_pool = diversify.parse_deltas_arg(deltas_arg)
     except (ValueError, OSError) as e:
       _die(f"--deltas: {e}" if not str(e).startswith("--deltas") else str(e))
+    if len(custom_pool) > n - 1:
+      unused = custom_pool[n - 1:]
+      note.print(f"[yellow]warning:[/yellow] -n {n} uses {n - 1} of your {len(custom_pool)} deltas; "
+                 f"not used: {_rich_escape(', '.join(unused))}. Raise -n to use them.", soft_wrap=True)
 
   user_cfg = config.load()
   model_was_explicit = model is not None
@@ -266,13 +299,12 @@ def _run(
       "set a default with `genimg models set-default <alias>`, or run `genimg setup`. "
       "See `genimg models` for the full list."
     )
-  try:
+  try:  # offline: an unknown model never triggers a provider probe
     alias, spec = registry.resolve(resolved)
   except ValueError as e:
-    err_console.print(f"[red]unknown model:[/red] {e}\n")
-    if not json_out:  # the human model table would break the JSON-only stdout
-      _list_models(refresh=False, show_aliases=True)
-    raise typer.Exit(1)
+    _die(_rich_escape(str(e)))
+  registered = registry.is_registered(resolved)
+  suggestion = None if registered else registry.suggest(resolved)
 
   provider = providers.get(spec.provider)
   caps = provider.capabilities(spec.model_id)
@@ -283,10 +315,10 @@ def _run(
   quality_was_explicit = quality is not None
   resolution, aspect_ratio = _compatible_size_defaults(
     caps, resolution, aspect_ratio,
-    user_cfg.get("default_resolution"), user_cfg.get("default_aspect_ratio"),
+    _norm_resolution(user_cfg.get("default_resolution")), user_cfg.get("default_aspect_ratio"),
   )
-  if quality is None and user_cfg.get("default_quality") in caps.qualities:
-    quality = user_cfg["default_quality"]  # a saved quality this model cannot use is skipped
+  if quality is None and _norm_word(user_cfg.get("default_quality")) in caps.qualities:
+    quality = _norm_word(user_cfg["default_quality"])  # a saved quality this model cannot use is skipped
 
   _validate_provider_flags(
     provider, caps, quality=quality, region=region, project=project, auth=auth,
@@ -327,10 +359,22 @@ def _run(
     params.append(f"q={effective_q}{'' if quality_was_explicit else ' (default)'}")
   if resolution:
     params.append(f"r={resolution}{'' if resolution_was_explicit else ' (default)'}")
+  elif not caps.sizes and "1K" in caps.resolutions:
+    params.append("r=1K (provider default)")  # Gemini sizes by tier: no image_size means 1K
   if aspect_ratio:
     params.append(f"a={aspect_ratio}{'' if aspect_was_explicit else ' (default)'}")
   if thinking_level:
     params.append(f"thinking={thinking_level}")
+  plan_region = plan_project = None
+  if {"region", "project"} <= provider.flags:
+    plan_region = region or spec.region or "global"
+    params.append(f"region={plan_region}{'' if region else ' (default)'}")
+    # The service-account route's project label is the one it sends. The gcloud ADC route picks its
+    # project when the client is built (possibly from gcloud itself), so a dry run shows only --project.
+    vertex_project = auth_info.endpoint if auth_info.mode == "vertex" and auth_info.endpoint != "-" else None
+    plan_project = project or vertex_project
+    if plan_project:
+      params.append(f"project={plan_project}")
 
   resolved_size = caps.resolved_size(resolution, aspect_ratio)
   est_cost = cost.estimate(provider=spec.provider, model_id=spec.model_id, n=n,
@@ -344,6 +388,10 @@ def _run(
     f"[cyan]genimg[/cyan] [magenta]{spec.provider}/{auth_mode_str}[/magenta] "
     f"{alias}{default_marker} → [bold]{spec.model_id}[/bold]"
   )
+  if not registered:
+    did_you_mean = f" (did you mean {suggestion}?)" if suggestion else ""
+    note.print(f"  [dim]note[/dim]     {_rich_escape(resolved)} is not in genimg's registry; sent as-is{did_you_mean}",
+               soft_wrap=True)
   prompt_preview = prompt if len(prompt) <= 80 else prompt[:77] + "…"
   # Escape user input — bracketed prompts would otherwise be parsed as Rich markup.
   ui.print(f'  [dim]prompt[/dim]   "{_rich_escape(prompt_preview)}"')
@@ -378,6 +426,8 @@ def _run(
     )
   if planned_grid:
     ui.print(f"  [dim]grid[/dim]     {_rich_escape(_short_path(planned_grid))}", soft_wrap=True)
+  if grid and n == 1:
+    note.print("[yellow]warning:[/yellow] --grid needs -n 2 or more; ignored.")
   if effective_q == "high":
     note.print("[yellow]heads-up:[/yellow] -q high on gpt-image-2 is 30-90s/image. Try -q medium or -q low for speed.")
 
@@ -390,7 +440,8 @@ def _run(
     if json_out:
       _echo_json({
         "dry_run": True, "id": gen_id,
-        "model": {"alias": alias, "model_id": spec.model_id, "provider": spec.provider},
+        "model": {"alias": alias, "model_id": spec.model_id, "provider": spec.provider,
+                  "registered": registered, "suggestion": suggestion},
         "auth": {"mode": auth_info.mode, "profile": auth_info.profile, "ready": auth_info.ok,
                  "hint": auth_info.hint or None},
         "prompt": prompt, "name": name,
@@ -399,6 +450,7 @@ def _run(
         "deltas": deltas if deltas else None,
         "quality": effective_q, "resolution": resolution, "aspect_ratio": aspect_ratio,
         "thinking": thinking_level, "size": resolved_size,
+        "region": plan_region, "project": plan_project,
         "billing": provider.billing,
         "estimated_cost_usd": None if provider.billing == "subscription" else est_cost,
         "outputs": [_abs(p) for p in planned_paths],
@@ -419,6 +471,8 @@ def _run(
     mode=mode, diverse=diverse,
   )
   try:
+    # Path helpers only plan; the folder is made here, once the run is real (a dry run writes nothing).
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     with Progress(
       SpinnerColumn(),
       TextColumn("[progress.description]{task.description}"),
@@ -477,8 +531,8 @@ def _run(
     )
     meta_path = metadata.save(meta, gen_id)
     ui.print(f"  [cyan]grid[/cyan] {written_grid} [dim]({cost.format_recorded(meta)})[/dim]", soft_wrap=True)
-  elif grid and len(result.paths) == 1:
-    note.print("[dim]--grid ignored: needs n>=2[/dim]")
+  elif grid and n > 1 and len(result.paths) == 1:
+    note.print("[dim]--grid skipped: only one image came back[/dim]")
 
   if provider.billing != "subscription":
     # After the call, the cost comes from the usage the API reported; the estimate stays only
@@ -631,12 +685,20 @@ def _model_json(alias: str, spec: registry.ModelSpec, probe, is_default: bool) -
 
 
 @models_app.command("set-default", help="Pick a default model alias for `genimg PROMPT` (no -m).")
-def models_set_default(alias: Annotated[str, typer.Argument(help="Alias or canonical id (e.g. gdm:nbp or gpt-image-2).")]):
+def models_set_default(
+  alias: Annotated[str, typer.Argument(help="Alias or canonical id (e.g. gdm:nbp or gpt-image-2).")],
+  force: Annotated[bool, typer.Option("--force", help="Save a model id genimg's registry does not know "
+    "(sent to the provider as-is).")] = False,
+):
   try:
     canonical, spec = registry.resolve(alias)
   except ValueError as e:
-    err_console.print(f"[red]{e}[/red]")
-    raise typer.Exit(1)
+    _die(_rich_escape(str(e)))
+  if not registry.is_registered(alias) and not force:
+    close = registry.suggest(alias)
+    _die(f"{_rich_escape(alias)} is not in genimg's registry"
+         + (f" (did you mean {close}?)" if close else "")
+         + ". Pass --force to save it anyway; it will be sent to the provider as-is.")
   config.set_default_model(canonical)
   if alias != canonical:
     console.print(f"[dim]resolved {alias!r} → {canonical}[/dim]")
@@ -974,9 +1036,12 @@ def draw_cmd(
 ):
   from . import draw as draw_module
 
+  for p in paths or []:
+    if not p.expanduser().exists():
+      _die(f"not found: {_rich_escape(str(p))}")
   sources = draw_module.discover_images(paths or [])
   if paths and not sources:
-    console.print("[yellow]no images found in the given path(s); starting with an empty canvas.[/yellow]")
+    err_console.print("[yellow]no images in the given path(s); starting with an empty canvas.[/yellow]")
 
   # The studio can prompt-generate a first image, but later canvas iterations send -i,
   # so the selected model must remain image-editable. Canonicalize aliases; fall back to
@@ -985,13 +1050,16 @@ def draw_cmd(
   requested = model or config.get_default_model() or "gdm:nb2"
   try:
     canonical = registry.resolve(requested)[0]
-  except ValueError:
+  except ValueError as e:
+    if model:  # a model you named is never swapped silently: an unknown one is an error
+      _die(_rich_escape(str(e)))
     canonical = requested
   if canonical in studio_aliases:
     default_model = canonical
   else:
     if model:
-      console.print(f"[yellow]{requested!r} isn't an editable studio model; starting with gdm:nb2.[/yellow]")
+      err_console.print(f"[yellow]{_rich_escape(requested)} is not one of the studio's image-editing models "
+                        "(`genimg draw` lists them in its model picker); starting with gdm:nb2.[/yellow]")
     default_model = "gdm:nb2"
 
   try:
@@ -1174,10 +1242,9 @@ def _validate_provider_flags(
   refs = refs or []
   name = provider.name
 
-  # Provider-neutral: every input/reference path must exist.
+  # Provider-neutral: every input/reference path must be an image file, before any call.
   for p in ([input] if input else []) + refs:
-    if not p.exists():
-      _die(f"input not found: {p}")
+    _check_input_image(p, is_ref=p is not input)
 
   if mode == "batch" and not caps.batch:
     if name == "openai":
@@ -1186,13 +1253,13 @@ def _validate_provider_flags(
         "samples of one prompt (verified live). Use the default parallel mode — add -d or "
         '--deltas "..." for variety — or switch to a Gemini model (-m gdm:nb2) for batch.'
       )
-    _die(f"{model_id} does not support --resolution or --mode batch; {provider.label} selects the image size."
+    _die(f"{model_id} does not support --mode batch; {provider.label} sends one request per image. Drop --mode."
          if provider.runtime_selects_model else
          f"{model_id} does not support --mode batch; use the default parallel mode.")
 
   if quality is not None:
     if "quality" not in provider.flags:
-      _die(f"--quality is OpenAI-only; ignored on provider={name!r}. Drop the flag or use -m oai:gi2.")
+      _die(f"--quality is not supported on provider {name!r}; drop the flag, or use an OpenAI model (-m oai:gi2).")
     if quality not in caps.qualities:
       _die(f"--quality for {model_id} must be one of {list(caps.qualities)}, got {quality!r}")
 
@@ -1206,12 +1273,12 @@ def _validate_provider_flags(
       _die(f"--thinking for {model_id} must be one of {list(caps.thinking_levels)}, got {thinking_level!r}")
 
   if resolution is not None and resolution not in _RESOLUTION_VALUES:
-    _die(f"--resolution must be one of {sorted(_RESOLUTION_VALUES)}, got {resolution!r}")
+    _die(f"--resolution must be one of {sorted(_RESOLUTION_VALUES, key=providers.base._res_order)}, got {resolution!r}")
   if aspect_ratio is not None and aspect_ratio not in _ASPECT_VALUES:
-    _die(f"--aspect-ratio must be one of {sorted(_ASPECT_VALUES)}, got {aspect_ratio!r}")
+    _die(f"--aspect-ratio must be one of {sorted(_ASPECT_VALUES, key=_aspect_key)}, got {aspect_ratio!r}")
 
   if provider.runtime_selects_model and resolution is not None:
-    _die(f"{model_id} does not support --resolution or --mode batch; {provider.label} selects the image size.")
+    _die(f"{model_id} does not support --resolution; {provider.label} selects the image size. Drop the flag.")
 
   if caps.sizes:
     if not caps.supports_size(resolution, aspect_ratio):
@@ -1224,11 +1291,11 @@ def _validate_provider_flags(
       _die(f"{model_id} does not support aspect ratio {aspect_ratio}.")
 
   if (region is not None or project is not None) and not {"region", "project"} <= provider.flags:
-    _die(f"--region/--project are Google-only; ignored on provider={name!r}.")
+    _die(f"--region/--project are not supported on provider {name!r}; drop the flag.")
 
   if auth is not None:
     if "auth" not in provider.flags:
-      _die(f"--auth is OpenAI-only; ignored on provider={name!r}.")
+      _die(f"--auth is not supported on provider {name!r}; drop the flag.")
     if auth not in provider.modes:
       _die(f"--auth must be one of {', '.join(provider.modes)}, got {auth!r}")
 
@@ -1252,6 +1319,33 @@ def _abs(p: Path) -> str:
 def _echo_json(payload) -> None:
   import json as _json
   typer.echo(_json.dumps(payload, indent=2))
+
+
+# Image types any provider may take; a provider narrows this with Capabilities.input_exts.
+_INPUT_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif",
+                               ".bmp", ".tif", ".tiff"})
+
+
+def _check_input_image(p: Path, *, is_ref: bool) -> None:
+  """Exit unless `p` exists, is a file and has an image extension. The provider reads the pixels."""
+  if not p.exists():
+    quote_hint = ""
+    if is_ref and p.suffix.lower() not in _INPUT_IMAGE_EXTS:
+      quote_hint = ' Did you forget to quote the prompt? genimg "a fox in the snow" -m …'
+    _die(f"input not found: {_rich_escape(str(p))}.{quote_hint}")
+  if not p.is_file():
+    _die(f"input is not a file: {_rich_escape(str(p))}. Pass image files, not folders.")
+  if p.suffix.lower() not in _INPUT_IMAGE_EXTS:
+    _die(f"input is not an image: {_rich_escape(str(p))} (images are {', '.join(sorted(_INPUT_IMAGE_EXTS))}).")
+
+
+def _norm_resolution(value):
+  """`2k` → `2K`; non-strings (a TOML `512`) become strings."""
+  return None if value is None else str(value).strip().upper()
+
+
+def _norm_word(value):
+  return value.strip().lower() if isinstance(value, str) else value
 
 
 def _is_interactive() -> bool:
