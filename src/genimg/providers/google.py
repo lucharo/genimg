@@ -14,7 +14,14 @@ from PIL import Image
 from ..auth import google as auth_google
 from ..auth.base import AuthProfile
 from ..auth.google import get_client
-from ..interfaces import GenerateRequest, GenerateResult, IImageGen, ProbeResult, Usage
+from ..interfaces import (
+  GenerateRequest,
+  GenerateResult,
+  IImageGen,
+  ModelText,
+  ProbeResult,
+  Usage,
+)
 from .base import ALL_ASPECTS, Capabilities, Provider, usd_for_usage
 from .listing import error_results, listed_model_ids, results_from_model_ids
 
@@ -105,6 +112,50 @@ def usage_from(resp: Any, endpoint: str | None = None) -> Usage | None:
   )
 
 
+def _model_text(answer: list[str], thoughts: list[str]) -> ModelText | None:
+  """Join collected text parts the way the SDK's `response.text` does; None when both are empty."""
+  text = "".join(answer).strip() or None
+  thought = "".join(thoughts).strip() or None
+  return ModelText(text=text, thoughts=thought) if text or thought else None
+
+
+def _merge(first: ModelText | None, extra: ModelText | None) -> ModelText | None:
+  """Append text that came after an image to the text that came before it."""
+  if extra is None:
+    return first
+  if first is None:
+    return extra
+  def join(a: str | None, b: str | None) -> str | None:
+    return "\n\n".join(s for s in (a, b) if s) or None
+  return ModelText(text=join(first.text, extra.text), thoughts=join(first.thoughts, extra.thoughts))
+
+
+def split_parts(parts: list | None) -> tuple[list[tuple[Any, ModelText | None]], ModelText | None]:
+  """Pair each final image part with the text that came before it.
+
+  Returns ([(image_part, text_before_it)], text_after_the_last_image). Thought parts
+  (`part.thought`) go to `thoughts`, the rest to `text`. Interim thought images are not
+  outputs, so they are skipped.
+  """
+  images: list[tuple[Any, ModelText | None]] = []
+  answer: list[str] = []
+  thoughts: list[str] = []
+  for part in parts or []:
+    is_thought = getattr(part, "thought", None) is True
+    if part.inline_data is not None:
+      if not is_thought:
+        images.append((part, _model_text(answer, thoughts)))
+        answer, thoughts = [], []
+    elif part.text:
+      (thoughts if is_thought else answer).append(part.text)
+  return images, _model_text(answer, thoughts)
+
+
+def _print_answer(text: ModelText | None) -> None:
+  if text is not None and text.text:
+    print(f"[genimg/google] model said: {text.text}")
+
+
 def _stable_id(model_id: str) -> str:
   """Saved metadata may still carry a retired `-preview` id; price and size it like the GA id."""
   return model_id[: -len("-preview")] if model_id.endswith("-preview") else model_id
@@ -134,11 +185,15 @@ class GeminiImageGen(IImageGen):
       image_kwargs["aspect_ratio"] = req.aspect_ratio
     if req.resolution:
       image_kwargs["image_size"] = req.resolution
+    thinking_kwargs: dict[str, Any] = {}
+    if req.thinking_level:
+      thinking_kwargs["thinking_level"] = req.thinking_level
+    if req.include_thoughts:
+      thinking_kwargs["include_thoughts"] = True
     return types.GenerateContentConfig(
       response_modalities=["TEXT", "IMAGE"],
       image_config=types.ImageConfig(**image_kwargs) if image_kwargs else None,
-      thinking_config=(types.ThinkingConfig(thinking_level=req.thinking_level)
-                       if req.thinking_level else None),
+      thinking_config=types.ThinkingConfig(**thinking_kwargs) if thinking_kwargs else None,
     )
 
   @staticmethod
@@ -150,20 +205,24 @@ class GeminiImageGen(IImageGen):
       contents.append(Image.open(req.input))
     return contents
 
-  def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
+  def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None, ModelText | None]:
     client = self._client(req.region)
     resp = self._call_with_retry(client, req.model, self._contents(req.prompt, req), self._config(req))
     out = self.numbered_path(req.output, i, req.n)
     out.parent.mkdir(parents=True, exist_ok=True)
-    for part in resp.parts:
-      if part.inline_data is not None:
-        part.as_image().save(out)
-        return out, usage_from(resp, endpoint_of(client))
-      if part.text:
-        print(f"[genimg/google] model said: {part.text}")
-    raise RuntimeError("No image returned. Likely a safety filter — rephrase the prompt.")
+    images, trailing = split_parts(resp.parts)
+    # One request, one output: every text part of the response belongs to it.
+    text = None
+    for _, before in images:
+      text = _merge(text, before)
+    text = _merge(text, trailing)
+    _print_answer(text)
+    if not images:
+      raise RuntimeError("No image returned. Likely a safety filter — rephrase the prompt.")
+    images[0][0].as_image().save(out)
+    return out, usage_from(resp, endpoint_of(client)), text
 
-  def _generate_batch(self, req: GenerateRequest) -> tuple[list[Path], Usage | None]:
+  def _generate_batch(self, req: GenerateRequest) -> tuple[list[Path], Usage | None, list[ModelText | None]]:
     """--mode batch on Gemini: ONE generate_content call asked to emit all n images.
     Unlike OpenAI n>1 (independent samples of one prompt), the model sees the
     whole batch, so with req.diverse it can deliberately differentiate the takes.
@@ -176,18 +235,29 @@ class GeminiImageGen(IImageGen):
                  "composition, palette, and mood; no two alike")
     resp = self._call_with_retry(client, req.model, self._contents(f"{header}: {req.prompt}", req),
                                  self._config(req))
-    paths: list[Path] = []
-    for part in resp.parts:
-      if part.inline_data is not None and len(paths) < req.n:
-        out = self.numbered_path(req.output, len(paths), req.n)
-        part.as_image().save(out)
-        paths.append(out)
-    if not paths:
+    images, trailing = split_parts(resp.parts)
+    if not images:
+      _print_answer(trailing)
       raise RuntimeError("No image returned. Likely a safety filter — rephrase the prompt.")
+    # Images past n are not saved; their text, and the text after the last image, stay
+    # with the last saved image so nothing the model said is dropped.
+    kept, extra = images[:req.n], images[req.n:]
+    texts = [text for _, text in kept]
+    for _, more in extra:
+      texts[-1] = _merge(texts[-1], more)
+    texts[-1] = _merge(texts[-1], trailing)
+    paths: list[Path] = []
+    for part, _ in kept:
+      out = self.numbered_path(req.output, len(paths), req.n)
+      out.parent.mkdir(parents=True, exist_ok=True)
+      part.as_image().save(out)
+      paths.append(out)
+    for text in texts:
+      _print_answer(text)
     if len(paths) < req.n:
       print(f"[genimg/google] batch returned {len(paths)}/{req.n} images "
             f"(multi-image output is model-discretionary; --mode parallel guarantees n)")
-    return paths, usage_from(resp, endpoint_of(client))
+    return paths, usage_from(resp, endpoint_of(client)), texts
 
   def probe(self, model: str, region: str | None = None) -> ProbeResult:
     try:
@@ -241,7 +311,7 @@ class GoogleProvider(Provider):
   label = "Google · Gemini"
   alias_prefix = "gdm"
   auth_modes = auth_google.MODES
-  flags = frozenset({"thinking", "region", "project"})
+  flags = frozenset({"thinking", "thoughts", "region", "project"})
   listing_is_exhaustive = False  # Vertex models.list() omits Model Garden publisher models
   order = 10
 

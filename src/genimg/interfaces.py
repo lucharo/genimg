@@ -42,6 +42,15 @@ class GenerateRequest(BaseModel):
   # Diverse + batch (Gemini only): the single request instructs the model to make
   # its n outputs deliberately different.
   diverse: bool = False
+  # --thoughts (Gemini only): ask the model for summaries of its reasoning, returned as
+  # text parts marked as thoughts and kept apart from its answer text.
+  include_thoughts: bool = False
+
+
+class ModelText(BaseModel):
+  """Text a model returned beside one image: its answer, and its thought summaries when asked."""
+  text: str | None = None
+  thoughts: str | None = None
 
 
 class Usage(BaseModel):
@@ -70,6 +79,9 @@ class GenerateResult(BaseModel):
   # list is compacted, so per-index data (e.g. -d prompt deltas) must be selected via
   # these indices, not by position. None = identity (no failures possible/observed).
   indices: list[int] | None = None
+  # Text the model returned beside each entry in paths (same order), or an empty list when
+  # the provider returns no text at all.
+  text: list[ModelText | None] = Field(default_factory=list)
 
 
 class ProbeResult(BaseModel):
@@ -86,34 +98,44 @@ class IImageGen(ABC):
   max_parallel: int = 5
 
   @abstractmethod
-  def _generate_single_image(self, req: GenerateRequest, i: int) -> Path | tuple[Path, Usage | None]:
+  def _generate_single_image(
+    self, req: GenerateRequest, i: int,
+  ) -> Path | tuple[Path, Usage | None] | tuple[Path, Usage | None, ModelText | None]:
     """Generate exactly one image. Index `i` is used to derive numbered output paths.
-    Providers whose API reports token usage return it with the path."""
+    Providers whose API reports token usage return it with the path, and providers whose
+    API returns text beside the image return that third."""
 
-  def _generate_batch(self, req: GenerateRequest) -> list[Path] | tuple[list[Path], Usage | None]:
+  def _generate_batch(
+    self, req: GenerateRequest,
+  ) -> list[Path] | tuple[list[Path], Usage | None] | tuple[list[Path], Usage | None, list[ModelText | None]]:
     """Generate all n images in ONE API request. Only providers with a server-side
     n>1 call override this; the CLI validates mode support before dispatch."""
     raise RuntimeError(f"provider does not support --mode batch for {req.model!r}")
 
   @staticmethod
-  def _with_usage(made):
-    """Split a provider's return into (paths-or-path, usage); usage is None when not reported."""
-    return made if isinstance(made, tuple) else (made, None)
+  def _unpack(made) -> tuple:
+    """Split a provider's return into (paths-or-path, usage, text); usage and text are None
+    when not reported."""
+    if not isinstance(made, tuple):
+      return made, None, None
+    return made if len(made) == 3 else (*made, None)
 
   @abstractmethod
   def probe(self, model: str, region: str | None = None) -> ProbeResult: ...
 
   def generate(self, req: GenerateRequest) -> GenerateResult:
     if req.mode == "batch" and req.n > 1:
-      paths, usage = self._with_usage(self._generate_batch(req))
-      return GenerateResult(paths=paths, model_used=req.model, usage=[usage])
+      paths, usage, texts = self._unpack(self._generate_batch(req))
+      return GenerateResult(paths=paths, model_used=req.model, usage=[usage], text=texts or [])
     if req.n == 1:
-      path, usage = self._with_usage(self._generate_single_image(self.req_for_index(req, 0), 0))
-      return GenerateResult(paths=[path], model_used=req.model, usage=[usage])
+      path, usage, text = self._unpack(self._generate_single_image(self.req_for_index(req, 0), 0))
+      return GenerateResult(paths=[path], model_used=req.model, usage=[usage],
+                            text=[text] if text is not None else [])
     # Run variants independently: a batch tool should keep the images that succeeded
     # rather than discard everything (and orphan already-written files) on one failure.
     results: dict[int, Path] = {}
     usages: dict[int, Usage | None] = {}
+    texts: dict[int, ModelText | None] = {}
     errors: dict[int, Exception] = {}
     with ThreadPoolExecutor(max_workers=min(req.n, self.max_parallel)) as ex:
       futures = {ex.submit(self._generate_single_image, self.req_for_index(req, i), i): i
@@ -121,17 +143,19 @@ class IImageGen(ABC):
       for future in as_completed(futures):
         i = futures[future]
         try:
-          results[i], usages[i] = self._with_usage(future.result())
+          results[i], usages[i], texts[i] = self._unpack(future.result())
         except Exception as e:  # noqa: BLE001 — re-raised (all-fail) or reported (partial) below
           errors[i] = e
     if not results:
       raise errors[min(errors)]  # all variants failed — surface the first (keeps provider-friendly mapping)
     ordered_paths = [results[i] for i in sorted(results)]
+    ordered_text = [texts[i] for i in sorted(results)]
     error_msgs = [f"#{i + 1}: {type(errors[i]).__name__}: {errors[i]}" for i in sorted(errors)]
     # A failed call may still have been billed, and its usage is lost with the error: a None
     # for it leaves the generation's usage-priced cost unknown, so the estimate is recorded.
     return GenerateResult(paths=ordered_paths, model_used=req.model, errors=error_msgs,
-                          indices=sorted(results), usage=[usages.get(i) for i in range(req.n)])
+                          indices=sorted(results), usage=[usages.get(i) for i in range(req.n)],
+                          text=ordered_text if any(t is not None for t in ordered_text) else [])
 
   @staticmethod
   def req_for_index(req: GenerateRequest, i: int) -> GenerateRequest:

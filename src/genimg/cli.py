@@ -212,6 +212,9 @@ def _run(
     help="low | medium (default) | high | auto; GPT Image 2.5 also supports xhigh | max.")] = None,
   thinking_level: Annotated[str | None, typer.Option("--thinking", rich_help_panel=_PANEL_GOOGLE,
     help="minimal | medium | high. Nano Banana 3, 2.1, 2 and 2 Lite only (medium on 3 and 2.1 only); high trades latency for more reasoning.")] = None,
+  thoughts: Annotated[bool, typer.Option("--thoughts", rich_help_panel=_PANEL_GOOGLE,
+    help="Ask Gemini for summaries of its reasoning and save them in the metadata sidecar and grid, "
+         "apart from its answer text. Models that don't think return none.")] = False,
   auth: Annotated[str | None, typer.Option("--auth", rich_help_panel=_PANEL_OPENAI,
     help="azure | direct — force an OpenAI auth mode for this run (default: profile, else env auto-detect).")] = None,
   region: Annotated[str | None, typer.Option("--region", rich_help_panel=_PANEL_GOOGLE,
@@ -277,6 +280,7 @@ def _run(
     provider, caps, quality=quality, region=region, project=project, auth=auth,
     resolution=resolution, aspect_ratio=aspect_ratio, refs=refs, input=input,
     model_id=spec.model_id, mode=mode, diverse=diverse, thinking_level=thinking_level,
+    thoughts=thoughts,
   )
   if profile is not None:
     try:  # a misspelt profile is a user error: fail before any banner, even on --dry-run
@@ -316,6 +320,8 @@ def _run(
     params.append(f"a={aspect_ratio}{'' if aspect_was_explicit else ' (default)'}")
   if thinking_level:
     params.append(f"thinking={thinking_level}")
+  if thoughts:
+    params.append("thoughts")
 
   resolved_size = caps.resolved_size(resolution, aspect_ratio)
   est_cost = cost.estimate(provider=spec.provider, model_id=spec.model_id, n=n,
@@ -384,7 +390,7 @@ def _run(
     resolution=resolution, aspect_ratio=aspect_ratio, quality=quality,
     thinking_level=thinking_level,
     region=region, project=project, prompt_variants=variants,
-    mode=mode, diverse=diverse,
+    mode=mode, diverse=diverse, include_thoughts=thoughts,
   )
   try:
     with Progress(
@@ -422,7 +428,7 @@ def _run(
     cost_usd_billed=result.cost_usd, usage=result.usage,
     resolution=resolution, aspect_ratio=aspect_ratio, quality=quality,
     thinking_level=thinking_level, prompt_deltas=output_deltas, mode=mode, diverse=diverse,
-    name=name,
+    name=name, model_text=result.text, include_thoughts=thoughts,
   )
   metadata.embed_into_images(meta)
   meta_path = metadata.save(meta, gen_id)
@@ -438,7 +444,7 @@ def _run(
       resolution=resolution, aspect_ratio=aspect_ratio, quality=quality,
       thinking_level=thinking_level, grid_path=written_grid,
       prompt_deltas=output_deltas, mode=mode, diverse=diverse,
-      name=name,
+      name=name, model_text=result.text, include_thoughts=thoughts,
     )
     meta_path = metadata.save(meta, gen_id)
     console.print(f"  [cyan]grid[/cyan] {written_grid} [dim]({cost.format_recorded(meta)})[/dim]", soft_wrap=True)
@@ -1095,7 +1101,7 @@ def _progress_label(n: int, grid: bool, mode: str | None = None) -> str:
 def _validate_provider_flags(
   provider: providers.Provider, caps: providers.Capabilities, *, quality, region, project, auth,
   resolution, aspect_ratio, refs, input, model_id: str | None = None, mode: str | None = None,
-  diverse: bool = False, thinking_level: str | None = None,
+  diverse: bool = False, thinking_level: str | None = None, thoughts: bool = False,
 ) -> None:
   """Reject incompatible provider/flag combinations early with clear errors, using the
   provider's declared capabilities rather than provider-name branches."""
@@ -1132,6 +1138,10 @@ def _validate_provider_flags(
            "(-m gdm:nb3, gdm:nb2.1, gdm:nb2, gdm:nb2-lite).")
     if thinking_level not in caps.thinking_levels:
       _die(f"--thinking for {model_id} must be one of {list(caps.thinking_levels)}, got {thinking_level!r}")
+
+  if thoughts and "thoughts" not in provider.flags:
+    _die(f"--thoughts is Gemini-only; provider={name!r} returns no thought summaries. "
+         "Drop the flag or use -m gdm:nb2.")
 
   if resolution is not None and resolution not in _RESOLUTION_VALUES:
     _die(f"--resolution must be one of {sorted(_RESOLUTION_VALUES)}, got {resolution!r}")
