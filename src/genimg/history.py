@@ -25,6 +25,21 @@ def load(limit: int | None = None) -> tuple[list[dict[str, Any]], int]:
   return out, skipped
 
 
+def without_manifests(entry: dict[str, Any]) -> dict[str, Any]:
+  """A copy of one entry with each output's full C2PA manifest left out. The manifest is most of
+  an entry's size; `provenance.status` and `active_manifest` stay."""
+  outputs = entry.get("outputs")
+  if not isinstance(outputs, list):
+    return entry
+  compact = []
+  for out in outputs:
+    prov = out.get("provenance") if isinstance(out, dict) else None
+    if isinstance(prov, dict) and "manifest" in prov:
+      out = {**out, "provenance": {k: v for k, v in prov.items() if k != "manifest"}}
+    compact.append(out)
+  return {**entry, "outputs": compact}
+
+
 def recent(limit: int = 20) -> list[dict[str, Any]]:
   """Return up to `limit` most-recent valid metadata entries (newest first)."""
   return load(limit=limit)[0]

@@ -1,6 +1,7 @@
 """Typer CLI. `genimg PROMPT [opts]` is the default action; subcommands are utilities."""
 from __future__ import annotations
 
+import contextlib
 import difflib
 import os
 import sys
@@ -37,14 +38,17 @@ from .paths import tilde
 _PIPED_WIDTH = 200
 
 
-def _console() -> Console:
+def _console(stderr: bool = False) -> Console:
   """Piped output with no COLUMNS (an agent's shell) gets 200 columns, not Rich's fallback of
   80, which cuts model ids, env-var names and paths mid-word."""
-  piped = not sys.stdout.isatty() and not os.environ.get("COLUMNS")
-  return Console(width=_PIPED_WIDTH if piped else None)
+  stream = sys.stderr if stderr else sys.stdout
+  piped = not stream.isatty() and not os.environ.get("COLUMNS")
+  return Console(width=_PIPED_WIDTH if piped else None, stderr=stderr)
 
 
 console = _console()
+# Errors and warnings go to stderr, so stdout carries only a command's output (JSON with --json).
+err_console = _console(stderr=True)
 
 # One-word prompts that read as a command, never as a prompt: with a default model saved,
 # `genimg help` would otherwise buy an image of the word "help". Maps word → what to run.
@@ -90,7 +94,7 @@ class _DefaultGroup(typer.core.TyperGroup):
       suggestion = f"genimg {close[0]}" if close else None
     if suggestion is None:
       return
-    console.print(
+    err_console.print(
       f"[red]error:[/red] unknown command {_rich_escape(repr(word))}; did you mean '{suggestion}'? "
       f'To generate an image of that word, run genimg -- "{_rich_escape(word)}"',
       soft_wrap=True,
@@ -200,7 +204,8 @@ def _run(
          "may return fewer than n). Rejected on OpenAI — gpt-image n>1 "
          "returns near-duplicate independent samples (verified live), i.e. wasted spend.")] = None,
   aspect_ratio: Annotated[str | None, typer.Option("-a", "--aspect-ratio", rich_help_panel=_PANEL_CORE,
-    help="Output aspect ratio. Options depend on the selected model.")] = None,
+    help="Output aspect ratio. Options depend on the model: `genimg models --json` lists each "
+         "model's aspect_ratios and sizes.")] = None,
   output: Annotated[Path | None, typer.Option("-o", "--output", rich_help_panel=_PANEL_OUTPUT,
     help="Output PNG path. Default: ~/.genimg/generations/<id>.png")] = None,
   grid: Annotated[bool, typer.Option("-g", "--grid", rich_help_panel=_PANEL_OUTPUT,
@@ -208,7 +213,8 @@ def _run(
   open_after: Annotated[bool, typer.Option("--open", rich_help_panel=_PANEL_OUTPUT,
     help="Open the grid (n>1) or first image (n=1) in browser.")] = False,
   resolution: Annotated[str | None, typer.Option("-r", "--resolution", rich_help_panel=_PANEL_CORE,
-    help="512 | 1K | 2K | 4K | 8K. Options depend on the selected model (8K: gdm:nb3 only).")] = None,
+    help="512 | 1K | 2K | 4K | 8K. Options depend on the model (8K: gdm:nb3 only); "
+         "`genimg models --json` lists each model's resolutions.")] = None,
   quality: Annotated[str | None, typer.Option("-q", "--quality", rich_help_panel=_PANEL_OPENAI,
     help="low | medium (default) | high | auto; GPT Image 2.5 also supports xhigh | max.")] = None,
   thinking_level: Annotated[str | None, typer.Option("--thinking", rich_help_panel=_PANEL_GOOGLE,
@@ -221,9 +227,16 @@ def _run(
     help="GCP project for Vertex (else the profile's project / GOOGLE_CLOUD_PROJECT / SA-JSON / gcloud).")] = None,
   dry_run: Annotated[bool, typer.Option("--dry-run", rich_help_panel=_PANEL_OUTPUT,
     help="Print model + estimated cost + params, don't call the API.")] = False,
+  json_out: Annotated[bool, typer.Option("--json", rich_help_panel=_PANEL_OUTPUT,
+    help="Print only JSON on stdout: the plan with --dry-run, else the written paths. "
+         "Errors, warnings and hints go to stderr.")] = False,
 ):
+  # stdout carries the plan and results; notes, warnings, failures and the progress spinner go to
+  # stderr. With --json, stdout is one JSON document instead, so the human plan is not printed.
+  ui = Console(quiet=True) if json_out else console
+  note = err_console
   if not prompt.strip():
-    console.print("[red]error:[/red] prompt is empty")
+    err_console.print("[red]error:[/red] prompt is empty")
     raise typer.Exit(2)
   if name is not None:
     if "\n" in name or "\r" in name:
@@ -256,8 +269,9 @@ def _run(
   try:
     alias, spec = registry.resolve(resolved)
   except ValueError as e:
-    console.print(f"[red]unknown model:[/red] {e}\n")
-    _list_models(refresh=False, show_aliases=True)
+    err_console.print(f"[red]unknown model:[/red] {e}\n")
+    if not json_out:  # the human model table would break the JSON-only stdout
+      _list_models(refresh=False, show_aliases=True)
     raise typer.Exit(1)
 
   provider = providers.get(spec.provider)
@@ -326,53 +340,70 @@ def _run(
                 else f"{cost.format_usd(est_cost)} (estimate)")
   default_marker = "" if model_was_explicit else " [dim](default)[/dim]"
 
-  console.print(
+  ui.print(
     f"[cyan]genimg[/cyan] [magenta]{spec.provider}/{auth_mode_str}[/magenta] "
     f"{alias}{default_marker} → [bold]{spec.model_id}[/bold]"
   )
   prompt_preview = prompt if len(prompt) <= 80 else prompt[:77] + "…"
   # Escape user input — bracketed prompts would otherwise be parsed as Rich markup.
-  console.print(f'  [dim]prompt[/dim]   "{_rich_escape(prompt_preview)}"')
+  ui.print(f'  [dim]prompt[/dim]   "{_rich_escape(prompt_preview)}"')
   if name:
-    console.print(f"  [dim]name[/dim]     {_rich_escape(name)}")
+    ui.print(f"  [dim]name[/dim]     {_rich_escape(name)}")
   if input:
-    console.print(
+    ui.print(
       f"  [dim]{'input':<7}[/dim]  {_rich_escape(_short_path(input))}", soft_wrap=True
     )
   for i, ref in enumerate(refs or []):
     row_label = "refs" if i == 0 else ""
-    console.print(
+    ui.print(
       f"  [dim]{row_label:<7}[/dim]  #{i + 1} {_rich_escape(_short_path(ref))}",
       soft_wrap=True,
     )
   size_note = f" → {resolved_size}" if resolved_size else ""
-  console.print(f"  [dim]params[/dim]   {' '.join(params)}{size_note}")
-  console.print(f"  [dim]cost[/dim]     {cost_label}  [dim]id={gen_id}[/dim]")
+  ui.print(f"  [dim]params[/dim]   {' '.join(params)}{size_note}")
+  ui.print(f"  [dim]cost[/dim]     {cost_label}  [dim]id={gen_id}[/dim]")
   if provider.runtime_selects_model:
-    console.print(f"  [dim]runtime[/dim]  {provider.label} selects the image model and size; aspect ratio is a prompt request.")
-  _print_planned_paths(planned_paths)
+    ui.print(f"  [dim]runtime[/dim]  {provider.label} selects the image model and size; aspect ratio is a prompt request.")
+  _print_planned_paths(planned_paths, ui)
   if deltas:
     for i, d in enumerate(deltas):
       row_label = "deltas" if i == 0 else ""
-      console.print(f"  [dim]{row_label:<7}[/dim]  #{i + 1} {_rich_escape(d) if d else '(base prompt)'}")
+      ui.print(f"  [dim]{row_label:<7}[/dim]  #{i + 1} {_rich_escape(d) if d else '(base prompt)'}")
   elif batch_diverse:
-    console.print("  [dim]diverse[/dim]  model-coordinated: the single batched request asks for deliberately different takes")
+    ui.print("  [dim]diverse[/dim]  model-coordinated: the single batched request asks for deliberately different takes")
   elif n >= 2 and mode != "batch":  # -d/--deltas guidance doesn't apply to batch submissions
-    console.print(
+    note.print(
       "  [dim]hint[/dim]     plain -n often converges on near-duplicates — add -d for curated variety, "
       'or pass your own subject-appropriate deltas: --deltas "isometric, blueprint, macro photo" (or --deltas @file, one per line)'
     )
   if planned_grid:
-    console.print(f"  [dim]grid[/dim]     {_rich_escape(_short_path(planned_grid))}", soft_wrap=True)
+    ui.print(f"  [dim]grid[/dim]     {_rich_escape(_short_path(planned_grid))}", soft_wrap=True)
   if effective_q == "high":
-    console.print("[yellow]heads-up:[/yellow] -q high on gpt-image-2 is 30-90s/image. Try -q medium or -q low for speed.")
+    note.print("[yellow]heads-up:[/yellow] -q high on gpt-image-2 is 30-90s/image. Try -q medium or -q low for speed.")
 
   if dry_run:
     # Dry-run is the preflight: a run that would fail on auth says so and exits 1.
     if not auth_info.ok:
       hint = auth_info.hint or "not ready; see `genimg auth`."
-      console.print(f"  [dim]auth[/dim]     [red]✗[/red] {_rich_escape(hint)}", soft_wrap=True)
-    console.print("[dim]dry-run: no API call made.[/dim]")
+      note.print(f"  [dim]auth[/dim]     [red]✗[/red] {_rich_escape(hint)}", soft_wrap=True)
+    ui.print("[dim]dry-run: no API call made.[/dim]")
+    if json_out:
+      _echo_json({
+        "dry_run": True, "id": gen_id,
+        "model": {"alias": alias, "model_id": spec.model_id, "provider": spec.provider},
+        "auth": {"mode": auth_info.mode, "profile": auth_info.profile, "ready": auth_info.ok,
+                 "hint": auth_info.hint or None},
+        "prompt": prompt, "name": name,
+        "input": _abs(input) if input else None, "refs": [_abs(r) for r in refs or []],
+        "n": n, "mode": mode or "parallel", "diverse": diverse,
+        "deltas": deltas if deltas else None,
+        "quality": effective_q, "resolution": resolution, "aspect_ratio": aspect_ratio,
+        "thinking": thinking_level, "size": resolved_size,
+        "billing": provider.billing,
+        "estimated_cost_usd": None if provider.billing == "subscription" else est_cost,
+        "outputs": [_abs(p) for p in planned_paths],
+        "grid": _abs(planned_grid) if planned_grid else None,
+      })
     if not auth_info.ok:
       raise typer.Exit(1)
     return
@@ -392,24 +423,27 @@ def _run(
       SpinnerColumn(),
       TextColumn("[progress.description]{task.description}"),
       TimeElapsedColumn(),
-      console=console,
+      console=note,
       transient=True,
     ) as progress:
       label = _progress_label(n, grid, mode)
       progress.add_task(label, total=None)
-      result = run_generate(req, profile=profile, auth_mode=auth)
+      # Providers print diagnostics (a model's text reply, a retry) with print(): they are notes,
+      # so they go to stderr, and stdout keeps only the plan and results (one JSON document with --json).
+      with contextlib.redirect_stdout(sys.stderr):
+        result = run_generate(req, profile=profile, auth_mode=auth)
   except RuntimeError as e:
-    console.print(f"[red]error:[/red] {e}")
+    err_console.print(f"[red]error:[/red] {e}")
     raise typer.Exit(2)
   except Exception as e:
-    console.print(f"[red]error[/red] ({type(e).__name__}): {e}")
+    err_console.print(f"[red]error[/red] ({type(e).__name__}): {e}")
     raise typer.Exit(2)
 
   elapsed = time.time() - t0
   for p in result.paths:
-    console.print(f"  [green]wrote[/green] {p} [dim]({p.stat().st_size:,}B)[/dim]", soft_wrap=True)
+    ui.print(f"  [green]wrote[/green] {p} [dim]({p.stat().st_size:,}B)[/dim]", soft_wrap=True)
   for err in result.errors:
-    console.print(f"  [yellow]skipped[/yellow] {_rich_escape(err)}", soft_wrap=True)
+    note.print(f"  [yellow]skipped[/yellow] {_rich_escape(err)}", soft_wrap=True)
 
   # On partial success paths is compacted — realign per-generation deltas by the
   # surviving original indices, or image #3 would inherit failed #2's delta.
@@ -442,28 +476,38 @@ def _run(
       name=name,
     )
     meta_path = metadata.save(meta, gen_id)
-    console.print(f"  [cyan]grid[/cyan] {written_grid} [dim]({cost.format_recorded(meta)})[/dim]", soft_wrap=True)
+    ui.print(f"  [cyan]grid[/cyan] {written_grid} [dim]({cost.format_recorded(meta)})[/dim]", soft_wrap=True)
   elif grid and len(result.paths) == 1:
-    console.print("[dim]--grid ignored: needs n>=2[/dim]")
+    note.print("[dim]--grid ignored: needs n>=2[/dim]")
 
   if provider.billing != "subscription":
     # After the call, the cost comes from the usage the API reported; the estimate stays only
     # when a response reported none (or a token kind genimg has no published rate for).
     cost_label = cost.format_recorded(meta)
-  console.print(
+  ui.print(
     f"  [dim]cost {cost_label}  •  {elapsed:.1f}s  •  meta {meta_path}[/dim]",
     soft_wrap=True,
   )
 
-  _print_provenance(meta)
+  _print_provenance(meta, ui)
+  if json_out:
+    recorded_usd, recorded_is_estimate = cost.recorded(meta)
+    _echo_json({
+      "id": gen_id, "paths": [_abs(p) for p in result.paths],
+      "grid": _abs(written_grid) if written_grid else None, "metadata": _abs(meta_path),
+      "billing": cost.billing_label(meta),
+      "cost_usd": None if provider.billing == "subscription" else recorded_usd,
+      "cost_is_estimate": None if provider.billing == "subscription" else recorded_is_estimate,
+      "errors": list(result.errors),
+    })
 
   if open_after and (written_grid or result.paths):
     grid_module.open_in_browser(written_grid or result.paths[0])
 
 
-def _print_provenance(meta: dict) -> None:
-  console.print(f"  reported generator: {provenance.describe(meta.get('outputs', []))} (C2PA, unverified)", markup=False)
-  console.print(f"  billing: {cost.billing_label(meta)}; theoretical API equivalent: "
+def _print_provenance(meta: dict, out: Console) -> None:
+  out.print(f"  reported generator: {provenance.describe(meta.get('outputs', []))} (C2PA, unverified)", markup=False)
+  out.print(f"  billing: {cost.billing_label(meta)}; theoretical API equivalent: "
                 f"{cost.format_equivalent(meta.get('api_equivalent_cost'))} (rough output-only estimate)", markup=False)
 
 
@@ -482,8 +526,9 @@ _app.add_typer(models_app, name="models")
 def _models_root(
   ctx: typer.Context,
   refresh: Annotated[bool, typer.Option("--refresh", help="Force re-probe.")] = False,
-  show_aliases: Annotated[bool, typer.Option("--aliases", help="Include alias-only entries.")] = False,
-  json_out: Annotated[bool, typer.Option("--json", help="Emit JSON instead of a Rich table.")] = False,
+  show_aliases: Annotated[bool, typer.Option("--aliases", help="Add an aliases column to the table (--json always lists them).")] = False,
+  json_out: Annotated[bool, typer.Option("--json", help="Emit JSON instead of a Rich table: every model's "
+    "aliases, resolutions, aspect ratios, qualities, thinking levels, max inputs and unit prices.")] = False,
 ):
   if ctx.invoked_subcommand is not None:
     return
@@ -511,17 +556,9 @@ def _list_models(refresh: bool, show_aliases: bool, json_out: bool = False) -> N
   probes, age = discovery.get_or_probe(refresh=refresh, cached=cached)
 
   if json_out:
-    import json as _json
-    payload = []
-    for alias, spec in registry.all_canonical().items():
-      p = probes.get(alias)
-      payload.append({
-        "alias": alias, "model_id": spec.model_id, "provider": spec.provider,
-        "region": spec.region, "status": p.status if p else "unknown",
-        "detail": p.detail if p else "",
-        "is_default": alias == config.get_default_model(),
-      })
-    typer.echo(_json.dumps(payload, indent=2))
+    current_default = config.get_default_model()
+    _echo_json([_model_json(alias, spec, probes.get(alias), alias == current_default)
+                for alias, spec in registry.all_canonical().items()])
     return
 
   current_default = config.get_default_model()
@@ -561,12 +598,44 @@ def _list_models(refresh: bool, show_aliases: bool, json_out: bool = False) -> N
     )
 
 
+def _aspect_key(aspect: str) -> tuple[float, str]:
+  w, _, h = aspect.partition(":")
+  return (int(w) / int(h), aspect)
+
+
+def _model_json(alias: str, spec: registry.ModelSpec, probe, is_default: bool) -> dict:
+  """One `models --json` row: everything an agent needs to build a valid command for this model."""
+  provider = providers.get(spec.provider)
+  caps = provider.capabilities(spec.model_id)
+  resolutions = sorted(caps.resolutions | {r for r, _ in caps.sizes}, key=providers.base._res_order)
+  aspects = sorted(caps.aspect_ratios | {a for _, a in caps.sizes}, key=_aspect_key)
+  # One price per quality and resolution, at the model's default aspect ratio (cost.estimate's basis).
+  prices = [
+    {"quality": q, "resolution": r, "usd": round(usd, 5)}
+    for q in (caps.qualities or (None,)) for r in (resolutions or [None])
+    if (usd := provider.price(spec.model_id, q, r)) is not None
+  ]
+  return {
+    "alias": alias, "aliases": registry.aliases_for(alias),
+    "model_id": spec.model_id, "provider": spec.provider, "region": spec.region,
+    "status": probe.status if probe else "unknown", "detail": probe.detail if probe else "",
+    "is_default": is_default,
+    "resolutions": resolutions, "aspect_ratios": aspects,
+    "sizes": [{"resolution": r, "aspect_ratio": a, "pixels": px}
+              for (r, a), px in sorted(caps.sizes.items(),
+                                       key=lambda kv: (providers.base._res_order(kv[0][0]), _aspect_key(kv[0][1])))],
+    "qualities": list(caps.qualities), "thinking_levels": list(caps.thinking_levels),
+    "batch": caps.batch, "max_inputs": caps.max_inputs,
+    "billing": provider.billing, "unit_price_usd": prices,
+  }
+
+
 @models_app.command("set-default", help="Pick a default model alias for `genimg PROMPT` (no -m).")
 def models_set_default(alias: Annotated[str, typer.Argument(help="Alias or canonical id (e.g. gdm:nbp or gpt-image-2).")]):
   try:
     canonical, spec = registry.resolve(alias)
   except ValueError as e:
-    console.print(f"[red]{e}[/red]")
+    err_console.print(f"[red]{e}[/red]")
     raise typer.Exit(1)
   config.set_default_model(canonical)
   if alias != canonical:
@@ -627,17 +696,21 @@ def auth_cmd(
     _print_auth_modes(json_out)
     return
   cached = discovery.load_fresh_cache()
-  probes = {a: p["status"] for a, p in (cached or {}).get("probes", {}).items()}
+  # Count only models the registry still has: the cache can hold rows for removed aliases.
+  canonical = registry.all_canonical()
+  statuses = [(canonical[a].provider, p["status"])
+              for a, p in (cached or {}).get("probes", {}).items() if a in canonical]
   infos = auth_resolve.all_info()
-  rows = [(p, infos[p.name], f"{p.alias_prefix}:") for p in providers.all_providers()]
+  rows = [(p, infos[p.name], [s for name, s in statuses if name == p.name])
+          for p in providers.all_providers()]
 
   if json_out:
-    import json as _json
-    payload = {p.name: {**info.as_dict(),
-                        "models_listed": sum(1 for a, s in probes.items() if a.startswith(prefix) and _status_counts_as_available(s)),
-                        "models_total": sum(1 for a in probes if a.startswith(prefix))}
-               for p, info, prefix in rows}
-    typer.echo(_json.dumps(payload, indent=2))
+    # A runtime-selected provider (Codex) has no model list to count: its readiness is `ok`.
+    _echo_json({p.name: {**info.as_dict(), "runtime_selected": p.runtime_selects_model,
+                         "models_listed": None if p.runtime_selects_model
+                         else sum(1 for s in cohort if _status_counts_as_available(s)),
+                         "models_total": None if p.runtime_selects_model else len(cohort)}
+                for p, info, cohort in rows})
     return
 
   table = Table(title="genimg auth")
@@ -649,8 +722,7 @@ def auth_cmd(
   table.add_column("ready", justify="center")
   table.add_column("models", justify="right")
 
-  for p, info, prefix in rows:
-    cohort = [s for a, s in probes.items() if a.startswith(prefix)]
+  for p, info, cohort in rows:
     ok_probes = sum(1 for s in cohort if _status_counts_as_available(s))
     summary = f"{ok_probes}/{len(cohort)} listed" if cohort else "[yellow]no cache[/yellow]"
     if p.runtime_selects_model:
@@ -749,13 +821,15 @@ def _history_root(
   limit: Annotated[int, typer.Option("-n", "--limit", min=1, max=200, help="Max rows.")] = 20,
   summary: Annotated[bool, typer.Option("--summary", help="Aggregate total spend across all generations.")] = False,
   json_out: Annotated[bool, typer.Option("--json", help="Emit JSON instead of a Rich table.")] = False,
+  full: Annotated[bool, typer.Option("--full", help="With --json, keep each image's full C2PA manifest "
+    "(left out by default: it is most of the size).")] = False,
 ):
   if ctx.invoked_subcommand is not None:
     return
-  _show_history(limit=limit, summary=summary, json_out=json_out)
+  _show_history(limit=limit, summary=summary, json_out=json_out, full=full)
 
 
-def _show_history(limit: int, summary: bool, json_out: bool = False) -> None:
+def _show_history(limit: int, summary: bool, json_out: bool = False, full: bool = False) -> None:
   if summary:
     total, count = history.total_spent()
     if json_out:
@@ -771,8 +845,7 @@ def _show_history(limit: int, summary: bool, json_out: bool = False) -> None:
 
   entries, skipped = history.load(limit=limit)
   if json_out:
-    import json as _json
-    typer.echo(_json.dumps(entries, indent=2))
+    _echo_json(entries if full else [history.without_manifests(e) for e in entries])
     return
 
   if not entries:
@@ -852,19 +925,19 @@ def grid_cmd(
   from . import draw as draw_module
 
   if not paths:
-    console.print("[red]error:[/red] need at least one image path.")
+    err_console.print("[red]error:[/red] need at least one image path.")
     raise typer.Exit(1)
   for p in paths:
     if not p.exists():
-      console.print(f"[red]error:[/red] not found: {p}")
+      err_console.print(f"[red]error:[/red] not found: {p}")
       raise typer.Exit(1)
     if p.is_file() and p.suffix.lower() not in draw_module.IMAGE_EXTS:
-      console.print(f"[red]error:[/red] not an image: {p}")
+      err_console.print(f"[red]error:[/red] not an image: {p}")
       raise typer.Exit(1)
   # Directories expand to the images directly inside them, as `genimg draw` does.
   images = draw_module.discover_images(paths)
   if not images:
-    console.print("[red]error:[/red] no images found in the given path(s).")
+    err_console.print("[red]error:[/red] no images found in the given path(s).")
     raise typer.Exit(1)
   from PIL import Image
   for image in images:  # the extension is a name, not the content: an empty bad.png would be a broken card
@@ -872,7 +945,7 @@ def grid_cmd(
       with Image.open(image) as im:
         im.load()  # decode the pixels: a valid header over a truncated or corrupt payload is broken too
     except (OSError, SyntaxError, ValueError):
-      console.print(f"[red]error:[/red] not a readable image: {_rich_escape(str(image))}", soft_wrap=True)
+      err_console.print(f"[red]error:[/red] not a readable image: {_rich_escape(str(image))}", soft_wrap=True)
       raise typer.Exit(1)
   target = output or metadata.auto_grid_path(metadata.make_id("grid", "standalone"))
   # No cost_total — provenance of arbitrary input files is unknown, so any estimate
@@ -1009,7 +1082,7 @@ def _resolve_skill_names(skill: str, sources: dict[str, Path]) -> list[str]:
   if skill == "all":
     return list(sources)
   if skill not in sources:
-    console.print(f"[red]unknown skill {skill!r}. Choose: {', '.join(sources)} or 'all'.[/red]")
+    err_console.print(f"[red]unknown skill {skill!r}. Choose: {', '.join(sources)} or 'all'.[/red]")
     raise typer.Exit(1)
   return [skill]
 
@@ -1075,11 +1148,11 @@ def _planned_output_paths(out_path: Path, n: int) -> list[Path]:
   return [IImageGen.numbered_path(out_path, i, n) for i in range(n)]
 
 
-def _print_planned_paths(paths: list[Path]) -> None:
+def _print_planned_paths(paths: list[Path], out: Console) -> None:
   label = "output" if len(paths) == 1 else "outputs"
   for i, path in enumerate(paths):
     row_label = label if i == 0 else ""
-    console.print(f"  [dim]{row_label:<7}[/dim]  {_rich_escape(_short_path(path))}", soft_wrap=True)
+    out.print(f"  [dim]{row_label:<7}[/dim]  {_rich_escape(_short_path(path))}", soft_wrap=True)
 
 
 def _progress_label(n: int, grid: bool, mode: str | None = None) -> str:
@@ -1171,13 +1244,23 @@ def _validate_provider_flags(
         _die(f"input {p.name} is {mb:.1f}MB, exceeds {provider.label} cap {caps.max_input_mb}MB")
 
 
+def _abs(p: Path) -> str:
+  """An absolute path for JSON output: agents should never have to resolve `~` or a cwd."""
+  return str(Path(p).expanduser().absolute())
+
+
+def _echo_json(payload) -> None:
+  import json as _json
+  typer.echo(_json.dumps(payload, indent=2))
+
+
 def _is_interactive() -> bool:
   """A person at a terminal: both stdin and stdout are TTYs (not an agent's shell, CI or a pipe)."""
   return sys.stdin.isatty() and sys.stdout.isatty()
 
 
 def _die(msg: str) -> NoReturn:
-  console.print(f"[red]error:[/red] {msg}")
+  err_console.print(f"[red]error:[/red] {msg}")
   raise typer.Exit(1)
 
 
@@ -1212,7 +1295,7 @@ def app() -> None:
   try:
     _app()
   except config.ConfigError as e:
-    console.print(f"[red]error:[/red] {_rich_escape(str(e))}")
+    err_console.print(f"[red]error:[/red] {_rich_escape(str(e))}")
     raise SystemExit(1)
 
 
