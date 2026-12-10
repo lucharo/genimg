@@ -118,6 +118,10 @@ class StandInSDServer:
           return [{"url": f"http://127.0.0.1:{outer.port}/files/generated.png"} for _ in range(count)]
         if outer.response_mode == "url_redirect":
           return [{"url": f"http://127.0.0.1:{outer.port}/files/redirect.png"} for _ in range(count)]
+        if outer.response_mode == "partial_bad_second":
+          first = {"b64_json": base64.b64encode(_make_png_bytes(_VARIANT_COLORS[0])).decode("ascii")}
+          bad = {"url": f"http://127.0.0.1:{outer.port}/files/missing.png"}
+          return [first, bad][:count]
         items = []
         for idx in range(count):
           color = _VARIANT_COLORS[idx % len(_VARIANT_COLORS)]
@@ -605,6 +609,48 @@ def test_server_default_timeout_is_900_seconds():
   client = profile.client()
   assert client.timeout == httpx.Timeout(900.0, connect=5.0)
   assert client.max_retries == 0
+
+
+def test_batched_multi_image_scales_timeout_by_n(tmp_path):
+  timeouts: list[dict[str, Any]] = []
+
+  def stall(request: httpx.Request) -> httpx.Response:
+    timeouts.append(request.extensions["timeout"])
+    raise httpx.ReadTimeout("slow GPU", request=request)
+
+  profile = auth_server.ServerAuth(
+    {auth_server.SETTING_URL: "http://gpu-box:1234/v1", auth_server.SETTING_TIMEOUT: 600},
+    name="gpu", source="profile:gpu",
+  )
+  gen = server_provider.ServerImageGen(profile=profile)
+  req = GenerateRequest(prompt="two mountains", output=tmp_path / "o.png", model="sd-cpp-local", n=2)
+
+  def fake_client(*, timeout_seconds=None):
+    return profile.client(
+      http_client=httpx.Client(transport=httpx.MockTransport(stall)),
+      timeout_seconds=timeout_seconds,
+    )
+
+  with patch.object(gen, "_client", side_effect=fake_client):
+    with pytest.raises(RuntimeError) as exc:
+      gen.generate(req)
+
+  assert "within 1200s (no automatic retry)" in str(exc.value)
+  assert timeouts == [{"connect": 5.0, "read": 1200.0, "write": 1200.0, "pool": 1200.0}]
+
+
+def test_batched_multi_image_keeps_surviving_images_on_partial_item_failure(isolated_genimg):
+  with StandInSDServer(response_mode="partial_bad_second") as srv:
+    _write_server_profile(srv.base_url)
+    out = isolated_genimg / "partial.png"
+    res = CliRunner().invoke(cli._app, ["two foxes", "-m", "server:sd-cpp-local", "-n", "2", "-o", str(out)])
+
+  assert res.exit_code == 0, res.output
+  assert (isolated_genimg / "partial_1.png").exists()
+  assert not (isolated_genimg / "partial_2.png").exists()
+  assert "skipped #2:" in " ".join(res.output.split())
+  saved = json.loads(next((isolated_genimg / "metadata").glob("*.json")).read_text())
+  assert len(saved["outputs"]) == 1
 
 
 # ────────────────────── Sizes & dry-run ──────────────────────

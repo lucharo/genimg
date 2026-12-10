@@ -172,9 +172,13 @@ class ServerImageGen(IImageGen):
 
     size = self._size_for(req)
     profile = self._resolve_profile()
-    timeout_s = profile.timeout_seconds() if isinstance(profile, ServerAuth) else auth_server.DEFAULT_TIMEOUT_SECONDS
+    per_image_timeout = (profile.timeout_seconds() if isinstance(profile, ServerAuth)
+                         else auth_server.DEFAULT_TIMEOUT_SECONDS)
+    # A single n-image request renders n images sequentially on one GPU, so scale the read
+    # timeout by n while keeping the short connect timeout and no-retry policy.
+    timeout_s = per_image_timeout * n
     endpoint = profile.url() if isinstance(profile, ServerAuth) else None
-    client = self._client()
+    client = self._client(timeout_seconds=timeout_s) if n > 1 else self._client()
 
     example_inputs: list[Path] = [p for pair in req.examples for p in pair]
     inputs: list[Path] = example_inputs + ([req.input] if req.input else []) + list(req.refs)
@@ -289,8 +293,27 @@ class ServerImageGen(IImageGen):
       if not data:
         raise RuntimeError("Self-hosted server returned no image data (missing b64_json and url).")
       planned = self.safe_numbered_paths(req)
-      written = [self._write_response_item(item, planned[i]) for i, item in enumerate(data[:req.n])]
-      return GenerateResult(paths=written, model_used=req.model, usage=[usage_from(resp)])
+      written: list[Path] = []
+      indices: list[int] = []
+      errors: list[str] = []
+      first_exc: Exception | None = None
+      for i, item in enumerate(data[:req.n]):
+        try:
+          written.append(self._write_response_item(item, planned[i]))
+          indices.append(i)
+        except Exception as e:  # noqa: BLE001 — keep surviving images on partial failure
+          if first_exc is None:
+            first_exc = e
+          errors.append(f"#{i + 1}: {type(e).__name__}: {e}")
+      if not written:
+        raise first_exc or RuntimeError("Self-hosted server returned no image data (missing b64_json and url).")
+      return GenerateResult(
+        paths=written,
+        model_used=req.model,
+        usage=[usage_from(resp)],
+        errors=errors,
+        indices=indices if errors else None,
+      )
     return super().generate(req)
 
   def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
