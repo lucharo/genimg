@@ -855,5 +855,436 @@ class DrawCommandModelTests(unittest.TestCase):
         serve.assert_not_called()
 
 
+class StudioVisionModesTests(unittest.TestCase):
+  """NB3 vision features in Draw Studio: mask brush, transparent, SVG, upscale, layers & 1-shot pairs."""
+
+  def setUp(self) -> None:
+    self.tmp = Path(tempfile.mkdtemp())
+    self.src = self.tmp / "src.png"
+    from PIL import Image
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(self.src, format="PNG")
+    self._patches = [
+      patch.object(metadata, "GENIMG_HOME", self.tmp),
+      patch.object(metadata, "GEN_DIR", self.tmp / "generations"),
+      patch.object(draw, "_genimg_cmd", return_value=["genimg"]),
+      patch.object(cli.config, "load", return_value={}),
+      patch.object(cli.auth_resolve, "info", return_value=AuthInfo("vertex", "env", "-", "ADC", True)),
+      patch.object(draw.discovery, "load_fresh_cache", return_value=None),
+      patch.object(draw.auth_resolve, "all_info", return_value={
+        "google": AuthInfo("vertex", "env", "-", "ADC", True),
+        "openai": AuthInfo("direct", "env", "-", "KEY", True),
+        "codex": AuthInfo("unset", "-", "-", "-", False, "Run `codex login`"),
+      }),
+    ]
+    for p in self._patches:
+      p.start()
+      self.addCleanup(p.stop)
+    self.studio = draw.Studio([self.src], default_model="gdm:nb3")
+
+  def _dry_run(self, argv: list[str]) -> str | None:
+    args = argv[1:]
+    if "--" in args:
+      args = args[:args.index("--")] + ["--dry-run"] + args[args.index("--"):]
+    else:
+      args = [*args, "--dry-run"]
+    res = CliRunner().invoke(cli._app, args)
+    if res.exit_code == 0 and "dry-run: no API call made" in res.output:
+      return None
+    return res.output.strip() or repr(res.exception)
+
+  def _spawn_argv(self, **kw) -> list[str]:
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(buf, format="PNG")
+    data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    defaults = dict(image_b64=data_url, prompt="edit", model="gdm:nb3",
+                    quality=None, resolution="2K", aspect="16:9", thinking="high", w=64, h=64)
+    defaults.update(kw)
+    with patch.object(draw.subprocess, "Popen", return_value=MagicMock()) as popen:
+      self.studio.start_job(**defaults)
+    return popen.call_args.args[0]
+
+  def test_studio_models_expose_nb3_vision_capabilities(self) -> None:
+    models = {m["alias"]: m for m in draw._studio_models()}
+    nb3 = models["gdm:nb3"]
+    self.assertTrue(nb3["maskEdit"] and nb3["transparent"] and nb3["svgLayering"] and nb3["customSize"])
+    self.assertEqual(nb3["upscaleResolutions"], ["2K", "4K", "8K"])
+    nb2 = models["gdm:nb2"]
+    self.assertFalse(nb2["maskEdit"] or nb2["transparent"] or nb2["svgLayering"] or nb2["upscaleResolutions"])
+
+  def test_vision_job_argvs_pass_cli_dry_run_parity(self) -> None:
+    # Binary mask omits -a and -r and passes --mask.
+    argv_mask = self._spawn_argv(mask_b64=_IMG_DATAURL, resolution="4K", aspect="16:9")
+    self.assertIn("--mask", argv_mask)
+    self.assertNotIn("-r", argv_mask)
+    self.assertNotIn("-a", argv_mask)
+    self.assertIsNone(self._dry_run(argv_mask))
+
+    # Transparent cutout passes --transparent.
+    argv_tr = self._spawn_argv(transparent=True)
+    self.assertIn("--transparent", argv_tr)
+    self.assertIsNone(self._dry_run(argv_tr))
+
+    # SVG clamps 4K -> 2K and uses .svg output.
+    argv_svg = self._spawn_argv(svg=True, resolution="4K")
+    self.assertIn("--svg", argv_svg)
+    self.assertEqual(argv_svg[argv_svg.index("-r") + 1], "2K")
+    self.assertTrue(argv_svg[argv_svg.index("-o") + 1].endswith(".svg"))
+    self.assertIsNone(self._dry_run(argv_svg))
+
+    # Upscale invokes `genimg upscale` subcommand directly.
+    argv_up = self._spawn_argv(upscale=True, resolution="4K", prompt="")
+    self.assertEqual(argv_up[1], "upscale")
+    self.assertEqual(argv_up[argv_up.index("-r") + 1], "4K")
+    self.assertIsNone(self._dry_run(argv_up))
+
+    # 1-shot example pair from /src/0 + data URL passes --example BEFORE:AFTER.
+    argv_ex = self._spawn_argv(example_before="/src/0", example_after=_IMG_DATAURL)
+    self.assertIn("--example", argv_ex)
+    self.assertIsNone(self._dry_run(argv_ex))
+
+  def test_example_resolution_blocks_traversal_and_unknown_refs(self) -> None:
+    dest = self.studio.workdir / "ex.png"
+    self.assertEqual(self.studio._resolve_example_image("/src/0", dest), self.src)
+    gen_img = self.studio.gen_dir / "saved.png"
+    gen_img.write_bytes(b"png")
+    self.assertEqual(self.studio._resolve_example_image("/gen/saved.png?t=123", dest), gen_img.resolve())
+    for bad in ("/etc/passwd", "/src/99", "/gen/../../etc/passwd", "https://evil.example/a.png"):
+      with self.subTest(bad=bad), self.assertRaises(ValueError):
+        self.studio._resolve_example_image(bad, dest)
+
+  def test_status_reports_svg_and_multilayer_outputs(self) -> None:
+    proc = MagicMock()
+    proc.poll.return_value = 0
+    log = self.studio.workdir / "j.log"
+    log.write_text("")
+
+    # SVG + preview
+    svg_out = self.studio.gen_dir / "draw_s1.svg"
+    svg_prev = self.studio.gen_dir / "draw_s1_preview.png"
+    svg_out.write_text("<svg/>")
+    svg_prev.write_bytes(b"png")
+    with patch.object(draw.time, "time", return_value=2000.0):
+      self.studio.jobs["s1"] = draw._Job("s1", "gdm:nb3", proc, svg_out, log, kind="svg")
+      st = self.studio.status("s1")
+    self.assertEqual(st["status"], "done")
+    self.assertEqual(st["resultUrl"], "/gen/draw_s1_preview.png?t=2000")
+    self.assertEqual(st["svgUrl"], "/gen/draw_s1.svg?t=2000")
+
+    # Multi-SVG layers + JPEG preview without single job.out
+    svg_multi = self.studio.gen_dir / "draw_s2.svg"
+    (self.studio.gen_dir / "draw_s2_layer1.svg").write_text("<svg/>")
+    (self.studio.gen_dir / "draw_s2_layer0.svg").write_text("<svg/>")
+    (self.studio.gen_dir / "draw_s2_preview.jpg").write_bytes(b"jpg")
+    with patch.object(draw.time, "time", return_value=2002.0):
+      self.studio.jobs["s2"] = draw._Job("s2", "gdm:nb3", proc, svg_multi, log, kind="svg")
+      st2 = self.studio.status("s2")
+    self.assertEqual(st2["status"], "done")
+    self.assertEqual(st2["resultUrl"], "/gen/draw_s2_preview.jpg?t=2002")
+    self.assertEqual(st2["svgUrl"], "/gen/draw_s2_layer0.svg?t=2002")
+    self.assertEqual([x["fileName"] for x in st2["svgFiles"]],
+                     ["draw_s2_layer0.svg", "draw_s2_layer1.svg"])
+
+    # Multi-layer outputs (_layer0, _layer1, _layer2)
+    base_out = self.studio.gen_dir / "draw_l1.png"
+    for idx in (2, 0, 1):
+      (self.studio.gen_dir / f"draw_l1_layer{idx}.png").write_bytes(b"png")
+    with patch.object(draw.time, "time", return_value=2001.0):
+      self.studio.jobs["l1"] = draw._Job("l1", "gdm:nb3", proc, base_out, log)
+      stl = self.studio.status("l1")
+    self.assertEqual(stl["status"], "done")
+    self.assertEqual([x["fileName"] for x in stl["layers"]],
+                     ["draw_l1_layer0.png", "draw_l1_layer1.png", "draw_l1_layer2.png"])
+
+  def test_http_endpoint_rejects_unsupported_vision_combos_and_serves_svg(self) -> None:
+    self.studio.start_job = MagicMock(return_value="draw999")
+    httpd = draw._Server(("127.0.0.1", 0), draw._make_handler(self.studio))
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    self.addCleanup(httpd.server_close)
+    self.addCleanup(httpd.shutdown)
+
+    def post(payload: dict) -> tuple[int, dict]:
+      conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=2)
+      self.addCleanup(conn.close)
+      conn.request("POST", "/generate", body=json.dumps(payload), headers={"Content-Type": "application/json"})
+      r = conn.getresponse()
+      return r.status, json.loads(r.read())
+
+    # Rejects half example pair, mask on non-NB3, mask+svg, upscale without image.
+    for bad in (
+      {"prompt": "x", "model": "gdm:nb3", "exampleBefore": "/src/0"},
+      {"prompt": "x", "model": "gdm:nb2", "image": _IMG_DATAURL, "mask": _IMG_DATAURL},
+      {"prompt": "x", "model": "gdm:nb3", "image": _IMG_DATAURL, "mask": _IMG_DATAURL, "svg": True},
+      {"prompt": "", "model": "gdm:nb3", "upscale": True},
+    ):
+      code, _ = post(bad)
+      self.assertEqual(code, 400, bad)
+    self.studio.start_job.assert_not_called()
+
+    # Valid upscale request succeeds and forwards upscale=True.
+    code, body = post({"prompt": "", "model": "gdm:nb3", "image": _IMG_DATAURL, "upscale": True, "resolution": "4K"})
+    self.assertEqual(code, 200, body)
+    self.assertTrue(self.studio.start_job.call_args.kwargs["upscale"])
+
+    # SVG file served with image/svg+xml MIME type, but rejected as a 1-shot example.
+    (self.studio.gen_dir / "out.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=2)
+    self.addCleanup(conn.close)
+    conn.request("GET", "/gen/out.svg")
+    r = conn.getresponse()
+    self.assertEqual(r.status, 200)
+    self.assertEqual(r.getheader("Content-Type"), "image/svg+xml")
+
+    for bad_ex in ("data:image/svg+xml;base64,PHN2Zy8+", "/gen/out.svg"):
+      with self.assertRaises(ValueError):
+        self.studio._resolve_example_image(bad_ex, self.tmp / "ex.png")
+
+    # GIF source is transcoded to PNG and colon-containing filenames are staged to delimiter-free temp paths.
+    from PIL import Image
+    gif_src = self.tmp / "before:1.gif"
+    Image.new("RGB", (16, 16), (9, 8, 7)).save(gif_src, format="GIF")
+    colon_png = self.tmp / "after:2.png"
+    Image.new("RGB", (16, 16), (1, 2, 3)).save(colon_png, format="PNG")
+    studio2 = draw.Studio([gif_src, colon_png], default_model="oai:gi2")
+    res_gif = studio2._resolve_example_image("/src/0", self.tmp / "staged_gif.png")
+    res_colon = studio2._resolve_example_image("/src/1", self.tmp / "staged_colon.png")
+    self.assertEqual(res_gif.suffix, ".png")
+    self.assertNotIn(":", res_gif.name)
+    self.assertNotIn(":", res_colon.name)
+    with Image.open(res_gif) as decoded:
+      self.assertEqual(decoded.format, "PNG")
+
+  def test_browser_mask_flatten_alignment_and_clean_base_image(self) -> None:
+    """Behavioral JS test: paint a mask over a translated/scaled canvas, run draw.PAGE's
+    real flatten({includeMask:true}) and verify matching dimensions, accurate mask pixel
+    placement, zero amber hatch leakage into the base image, and canvasRev load guard."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+      self.skipTest("node not available")
+
+    js_src = draw.PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
+    # Expose internal helpers at the end of the IIFE for direct behavioral testing without modifying draw.PAGE.
+    hook = "globalThis.__DRAW_TEST__ = { S, IMGS, flatten, generate, pdown, pmove, pup, toWorld, loadLayeredResult, getRev: () => canvasRev };"
+    idx = js_src.rfind("})();")
+    self.assertGreater(idx, 0)
+    instrumented = js_src[:idx] + "\n" + hook + "\n" + js_src[idx:]
+
+    harness = r"""
+const fs = require("fs");
+// Minimal pixel-accurate 2D Canvas mock recording fillRect, drawImage, and horizontal stroke segments.
+function makeCanvas() {
+  const c = { width: 1, height: 1, _buf: null };
+  function ensure() {
+    const need = c.width * c.height * 4;
+    if (!c._buf || c._buf.length !== need) c._buf = new Uint8ClampedArray(need);
+  }
+  function parseColor(col) {
+    if (col === "#fff" || col === "#ffffff") return [255, 255, 255, 255];
+    if (col === "#000" || col === "#000000") return [0, 0, 0, 255];
+    if (col === "#2266cc") return [34, 102, 204, 255];
+    return [128, 128, 128, 255];
+  }
+  function setPx(x, y, rgba) {
+    x = Math.round(x); y = Math.round(y);
+    if (x < 0 || y < 0 || x >= c.width || y >= c.height) return;
+    const o = (y * c.width + x) * 4;
+    c._buf[o] = rgba[0]; c._buf[o+1] = rgba[1]; c._buf[o+2] = rgba[2]; c._buf[o+3] = rgba[3];
+  }
+  const st = { a: 1, d: 1, e: 0, f: 0, fillStyle: "#000", strokeStyle: "#000", lineWidth: 1, pts: [] };
+  const ctx = {
+    get fillStyle() { return st.fillStyle; }, set fillStyle(v) { st.fillStyle = v; },
+    get strokeStyle() { return st.strokeStyle; }, set strokeStyle(v) { st.strokeStyle = v; },
+    get lineWidth() { return st.lineWidth; }, set lineWidth(v) { st.lineWidth = v; },
+    lineCap: "round", lineJoin: "round", globalCompositeOperation: "source-over",
+    setTransform(a, b, sk, d, e, f) { st.a = a; st.d = d; st.e = e; st.f = f; },
+    clearRect(x, y, w, h) { ensure(); c._buf.fill(0); },
+    fillRect(x, y, w, h) {
+      ensure();
+      const rgba = parseColor(st.fillStyle);
+      const x0 = Math.max(0, Math.floor(x * st.a + st.e));
+      const y0 = Math.max(0, Math.floor(y * st.d + st.f));
+      const x1 = Math.min(c.width, Math.ceil((x + w) * st.a + st.e));
+      const y1 = Math.min(c.height, Math.ceil((y + h) * st.d + st.f));
+      for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) setPx(xx, yy, rgba);
+    },
+    drawImage(img, dx, dy, dw, dh) {
+      ensure();
+      if (img._buf) {
+        for (let y = 0; y < Math.min(c.height, img.height); y++) {
+          for (let x = 0; x < Math.min(c.width, img.width); x++) {
+            const o = (y * img.width + x) * 4;
+            if (img._buf[o + 3] > 0) setPx(x, y, [img._buf[o], img._buf[o+1], img._buf[o+2], img._buf[o+3]]);
+          }
+        }
+        return;
+      }
+      const rgba = img._fill || [34, 102, 204, 255];
+      const x0 = Math.max(0, Math.floor(dx * st.a + st.e));
+      const y0 = Math.max(0, Math.floor(dy * st.d + st.f));
+      const x1 = Math.min(c.width, Math.ceil((dx + dw) * st.a + st.e));
+      const y1 = Math.min(c.height, Math.ceil((dy + dh) * st.d + st.f));
+      for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) setPx(xx, yy, rgba);
+    },
+    beginPath() { st.pts = []; },
+    moveTo(x, y) { st.pts.push([x * st.a + st.e, y * st.d + st.f]); },
+    lineTo(x, y) { st.pts.push([x * st.a + st.e, y * st.d + st.f]); },
+    stroke() {
+      ensure();
+      const rgba = parseColor(st.strokeStyle);
+      const r = Math.max(1, Math.round((st.lineWidth * st.a) / 2));
+      for (let i = 1; i < st.pts.length; i++) {
+        const [x0, y0] = st.pts[i - 1], [x1, y1] = st.pts[i];
+        const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0)));
+        for (let k = 0; k <= steps; k++) {
+          const cx = x0 + (x1 - x0) * (k / steps), cy = y0 + (y1 - y0) * (k / steps);
+          for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+            if (dx * dx + dy * dy <= r * r) setPx(cx + dx, cy + dy, rgba);
+          }
+        }
+      }
+    },
+    getImageData() { ensure(); return { data: c._buf }; },
+    createPattern() { return "hatch"; },
+  };
+  c.getContext = () => ctx;
+  c.toDataURL = () => { ensure(); return c; };
+  c.getBoundingClientRect = () => ({ left: 100, top: 50, width: 400, height: 300 });
+  c.setPointerCapture = () => {};
+  c.addEventListener = () => {};
+  c.style = {};
+  c.dataset = {};
+  return c;
+}
+const fakeEl = () => ({
+  innerHTML: "", textContent: "", style: {}, dataset: {}, hidden: false, clientWidth: 400, clientHeight: 300,
+  addEventListener() {}, setAttribute() {}, remove() {}, querySelectorAll: () => [],
+  getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }),
+  setPointerCapture() {}, classList: { toggle() {}, add() {}, remove() {} },
+});
+const els = { cv: makeCanvas() };
+global.document = {
+  getElementById: (id) => (els[id] || (els[id] = fakeEl())),
+  createElement: (tag) => (tag === "canvas" ? makeCanvas() : fakeEl()),
+  querySelectorAll: () => [],
+  querySelector: () => null,
+  addEventListener() {},
+  body: { appendChild() {} },
+};
+global.window = { devicePixelRatio: 1, addEventListener() {}, innerWidth: 1440, innerHeight: 900, matchMedia: () => ({ matches: false }) };
+global.ResizeObserver = class { observe() {} };
+global.requestAnimationFrame = (fn) => fn();
+global.setInterval = () => 0;
+global.confirm = () => true;
+const pendingImgs = [];
+global.Image = class {
+  set src(v) { this._src = v; pendingImgs.push(this); }
+  get src() { return this._src; }
+};
+
+const boot = {
+  sources: [],
+  models: [{ alias: "gdm:nb3", label: "gdm:nb3", provider: "google", enabled: true, maskEdit: true, transparent: true, svgLayering: true, upscaleResolutions: ["2K", "4K"], resolutions: ["1K", "2K"], aspects: ["1:1"], thinkingOptions: ["minimal", "medium", "high"], qualityOptions: [] }],
+  providers: { google: { label: "Google", ok: true } },
+  providerOrder: ["google"],
+  defaultModel: "gdm:nb3",
+  defaultPrompt: "Edit",
+  promptStarters: [],
+  genDir: "~/.genimg/generations",
+};
+const code = fs.readFileSync(process.argv[2], "utf8").replace("/*__BOOT__*/", JSON.stringify(boot));
+eval(code);
+
+const T = globalThis.__DRAW_TEST__;
+// 1. Place a known blue 200x100 image at world (-100, -50) under a translated + scaled viewport.
+const img = { naturalWidth: 200, naturalHeight: 100, _fill: [34, 102, 204, 255] };
+T.IMGS[1] = img;
+T.S.items.push({ id: 1, url: "/src/0", x: -100, y: -50, w: 200, h: 100, hidden: false, name: "Base" });
+T.S.view = { x: 260, y: 180, s: 1.5 };
+T.S.tool = "mask";
+T.S.brushLevel = 2; // BRUSH_PX[2] = 6 -> mask width = 24 world units
+
+// Paint a mask stroke over the RIGHT half of the image (world x = +30..+70, y = 0) using real screen pointer coords.
+const toScreen = (wx, wy) => ({
+  clientX: 100 + wx * T.S.view.s + T.S.view.x,
+  clientY: 50 + wy * T.S.view.s + T.S.view.y,
+  button: 0, pointerId: 1, target: els.cv,
+});
+T.pdown(toScreen(30, 0));
+T.pmove(toScreen(70, 0));
+T.pup();
+
+const flat = T.flatten({ includeMask: true, noPad: true });
+const baseC = flat.url, maskC = flat.maskUrl;
+const pxAt = (can, x, y) => {
+  const o = (y * can.width + x) * 4;
+  return [can._buf[o], can._buf[o+1], can._buf[o+2], can._buf[o+3]];
+};
+// Check left half (unmasked, x = 25% width, y = 50% height) vs right half (masked, x = 75% width, y = 50% height).
+const lx = Math.floor(baseC.width * 0.25), rx = Math.floor(baseC.width * 0.75), my = Math.floor(baseC.height * 0.5);
+const out = {
+  sameDims: baseC.width === maskC.width && baseC.height === maskC.height && baseC.width === 400 && baseC.height === 200,
+  baseLeft: pxAt(baseC, lx, my),
+  baseRight: pxAt(baseC, rx, my),
+  maskLeft: pxAt(maskC, lx, my),
+  maskRight: pxAt(maskC, rx, my),
+};
+
+// 2. Verify canvasRev cancels loadLayeredResult if user edits canvas mid-load.
+T.S.jobs.push({ id: "j1", status: "done", layers: [{ url: "/gen/l0.png" }, { url: "/gen/l1.png" }] });
+T.loadLayeredResult("j1");
+// Simulate user painting a new stroke BEFORE the async layer images finish loading.
+T.S.tool = "pen";
+T.pdown(toScreen(-40, 0));
+T.pmove(toScreen(-20, 0));
+T.pup();
+pendingImgs.forEach((im) => { im.naturalWidth = 100; im.naturalHeight = 100; im.onload(); });
+out.keptOriginalItem = T.S.items.length === 1 && T.S.items[0].name === "Base";
+out.keptNewStroke = T.S.strokes.length === 1;
+
+// 3. Verify active mask with no visible canvas content is rejected (never submitted as unmasked txt2img),
+//    while ordinary text-to-image on an empty canvas without mask strokes still submits.
+const fetchCalls = [];
+global.fetch = async (url, opts) => {
+  fetchCalls.push({ url, body: JSON.parse(opts.body) });
+  return { ok: true, status: 200, json: async () => ({ job_id: "j-txt" }) };
+};
+(async () => {
+  T.S.items = []; T.S.strokes = [];
+  T.S.prompt = "Replace sky with sunset";
+  T.S.maskStrokes = [{ mask: true, size: 24, pts: [[0, 0], [10, 10]] }];
+  await T.generate();
+  out.blockedMaskWithoutBase = fetchCalls.length === 0;
+  T.S.maskStrokes = [];
+  await T.generate();
+  out.allowedPlainTxt2Img = fetchCalls.length === 1 && fetchCalls[0].body.image === null && !fetchCalls[0].body.mask;
+  console.log(JSON.stringify(out));
+})();
+"""
+    js_file = self.tmp / "draw_instrumented.js"
+    harness_file = self.tmp / "draw_harness.js"
+    js_file.write_text(instrumented, encoding="utf-8")
+    harness_file.write_text(harness, encoding="utf-8")
+    proc = subprocess.run([node, str(harness_file), str(js_file)], capture_output=True, text=True, timeout=15)
+    self.assertEqual(proc.returncode, 0, proc.stderr)
+    data = json.loads(proc.stdout.strip())
+    self.assertTrue(data["sameDims"], data)
+    # Base image is pure original blue everywhere (ZERO amber hatch leakage on masked right half!)
+    self.assertEqual(data["baseLeft"], [34, 102, 204, 255])
+    self.assertEqual(data["baseRight"], [34, 102, 204, 255])
+    # Mask is black on unmasked left half and white on masked right half
+    self.assertEqual(data["maskLeft"], [0, 0, 0, 255])
+    self.assertEqual(data["maskRight"], [255, 255, 255, 255])
+    # Async loadLayeredResult did not clobber edits made mid-load
+    self.assertTrue(data["keptOriginalItem"], data)
+    self.assertTrue(data["keptNewStroke"], data)
+    # Active mask without visible base content blocked; ordinary txt2img allowed
+    self.assertTrue(data["blockedMaskWithoutBase"], data)
+    self.assertTrue(data["allowedPlainTxt2Img"], data)
+
+
 if __name__ == "__main__":
   unittest.main()
