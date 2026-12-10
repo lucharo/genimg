@@ -323,6 +323,20 @@ class RotateTests(StudioBrowserCase):
     # Fitted: the picture spans the canvas less the 48 px fit margin on its tighter side.
     self.assertAlmostEqual(min(cw - (x2 - x1), ch - (y2 - y1)), 96, delta=4)
 
+  def test_a_failed_first_request_opens_the_folded_panel_with_retry(self) -> None:
+    source = write_source_png(Path(tempfile.mkdtemp()))
+    studio, page = self.open_studio(1024, 1366, [source])
+    studio.start_job = MagicMock(side_effect=OSError("spawn failed"))
+    page.click('[data-act="srcLoad"]')
+    page.wait_for_selector("#hint", state="hidden")
+
+    with page.expect_response("**/generate"):
+      page.click("#generateBtn")
+    page.wait_for_selector('[data-act="retry"]')
+
+    self.assertGreater(page.locator("#traycol").bounding_box()["width"], 200)
+    self.assertIn("OSError: spawn failed", page.inner_text("#traycol"))
+
   def test_rotating_keeps_a_zoom_the_user_chose(self) -> None:
     page = self._load_upright_ipad()
     page.click('[data-act="zoomIn"]')

@@ -32,7 +32,7 @@ def start_studio(case: unittest.TestCase, sources: list[Path] | None = None,
     patch.object(metadata, "GENIMG_HOME", tmp),
     patch.object(metadata, "GEN_DIR", tmp / "generations"),
     patch.object(draw.discovery, "load_fresh_cache", return_value=None),
-    patch.object(draw.auth_resolve, "all_info", return_value=dict(auth or READY_AUTH)),
+    patch.object(draw.auth_resolve, "all_info", return_value=dict(READY_AUTH if auth is None else auth)),
   ]
   for p in patches:
     p.start()

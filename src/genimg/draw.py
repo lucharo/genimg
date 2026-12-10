@@ -1243,9 +1243,10 @@ const BOOT = /*__BOOT__*/;
       const d=await apiJson("/generate",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({image:flat?flat.url:null,prompt:S.prompt,model:S.model,quality:(meta.qualityOptions||[]).includes(S.quality)?S.quality:null,resolution:selectedResolution(),aspect:S.aspect==="auto"?null:S.aspect,thinking:(meta.thinkingOptions||[]).includes(S.thinking)?S.thinking:null,w:flat?flat.w:1024,h:flat?flat.h:1024})});
       S.jobs.push({id:d.job_id,model:S.model,status:"queued",createdAt:Date.now()});
-      if(S.trayCollapsed){S.trayCollapsed=false;renderGrid();}
-      renderTray();
-    }catch(err){ S.jobs.push({id:"e"+(++_jid),model:S.model,status:"error",error:err.message||String(err),createdAt:Date.now()}); renderTray(); }
+    }catch(err){ S.jobs.push({id:"e"+(++_jid),model:S.model,status:"error",error:err.message||String(err),createdAt:Date.now()}); }
+    // Open Generated either way: a failed request shows its reason and Retry there.
+    if(S.trayCollapsed){S.trayCollapsed=false;renderGrid();}
+    renderTray();
   }
   function retry(jid){ const j=S.jobs.find(x=>x.id===jid); const m=j?j.model:S.model; S.model=m; renderTopbar(); renderCost(); generate(); }
 

@@ -294,6 +294,13 @@ class OriginGuardTests(unittest.TestCase):
     self.assertFalse(draw._origin_allowed("https://evil.example", "localhost:8788"))
 
 
+class StudioServerHelperTests(unittest.TestCase):
+  def test_an_empty_auth_means_no_provider_is_configured(self) -> None:
+    studio, _ = start_studio(self, auth={})
+
+    self.assertEqual(studio.boot_data()["providers"], {})
+
+
 class GenerateHttpTests(unittest.TestCase):
   def setUp(self) -> None:
     self.studio, self.httpd = start_studio(self)
