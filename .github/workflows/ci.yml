@@ -48,6 +48,25 @@ jobs:
       - name: Run tests
         run: uv run pytest -q
 
+  browser:
+    # Draw Studio layout in a real headless Chromium. The matrix above skips these tests
+    # (no browser installed); here a missing browser fails instead of skipping.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      - run: uv sync
+      - name: Install Chromium
+        run: uv run playwright install --with-deps chromium
+      - name: Run browser tests
+        env:
+          GENIMG_REQUIRE_BROWSER: "1"
+        run: uv run pytest -q -m browser
+
   pr-title:
     # The "changelog check": PR titles must be valid conventional commits so the
     # squash-merge lands in the release-please changelog under the right heading.
