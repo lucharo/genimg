@@ -50,9 +50,9 @@ commit `3293483`) across six prompts at 1024×1024, 12 steps, seed 7, alongside 
 ![Time per 1024x1024 image across H100, hosted Nano Banana 3, and 48 GB M4 Pro MacBook. H100 runs take 3.1 to 8.1 seconds, hosted Nano Banana 3 takes 11.5 seconds, M4 Pro MLX 4-bit takes 182 to 217 seconds, and M4 Pro stable-diffusion.cpp Q4_K takes 509 seconds (two non-interleaved prompts measured under heavy background load).](../assets/charts/local-models-speed-light.svg#only-light)
 ![Time per 1024x1024 image across H100, hosted Nano Banana 3, and 48 GB M4 Pro MacBook. H100 runs take 3.1 to 8.1 seconds, hosted Nano Banana 3 takes 11.5 seconds, M4 Pro MLX 4-bit takes 182 to 217 seconds, and M4 Pro stable-diffusion.cpp Q4_K takes 509 seconds (two non-interleaved prompts measured under heavy background load).](../assets/charts/local-models-speed-dark.svg#only-dark)
 
-All Ideogram 4.6 dev runs used 1024×1024, 12 steps, and seed 7 across the same six prompts (two
-short prompts for `stable-diffusion.cpp` on the M4 Pro); hosted Nano Banana 3 (`gdm:nb3`) used the
-same six prompts at 1K (`1:1`) with provider defaults.
+The H100 and M4 Pro Ideogram 4.6 dev runs used 1024×1024, 12 steps, and seed 7 across the same six
+prompts (two short prompts for `stable-diffusion.cpp` on the M4 Pro); hosted Nano Banana 3 (`gdm:nb3`)
+used the same six prompts at 1K (`1:1`) with provider defaults.
 
 | Hardware & runtime | Weights (transformer + encoder) | Seconds / image (short / rewritten) | Peak memory |
 | --- | --- | --- | --- |
@@ -79,6 +79,31 @@ same six prompts at 1K (`1:1`) with provider defaults.
   run, though those two non-interleaved prompts ran under heavy background load (5-minute load
   24–31) and may overstate the runtime gap. Its 9.8 GiB peak memory — 4.6 GiB less than MLX even
   with the `Q4_K` text encoder loaded live on Metal — is not affected by load.
+
+### M1 Max (64 GB)
+
+The [M1 Max run](https://github.com/lucharo/genimg/issues/126#issuecomment-7602263101) used a 32-core
+GPU and four genimg docs prompts at 1024×1024, 12 steps, and seed 42. The table gives median times
+for those prompts. Quantising MLX reduced peak memory while the timings stayed around five minutes.
+
+| Runtime and weights | Median seconds / image | Peak memory |
+| --- | --- | --- |
+| MLX BF16 | 301 | 41.0 GiB (31.8 GiB with the text encoder unloaded between prompts) |
+| MLX 8-bit | 306 | 18.8 GiB |
+| MLX 4-bit | 304 | 14.4 GiB |
+| `diffusers` BF16 (GPU) | 463 | 45.4 GiB |
+
+The saved 4-bit build took 337 s per image under heavier load.
+
+**4-bit MLX should fit in 16 GB at 768 px or below.** At 768×768, the M1 Max took 196 s and peaked
+at 10.4 GiB. At 512×512, it took 83 s and peaked at 10.0 GiB. Pre-quantising the weights does not
+lower the peak: loading peaks at 5.2 GiB, and sampling uses more. The 16 GB guidance is based on
+these memory measurements on the 64 GB M1 Max; we did not run it on a 16 GB Mac.
+
+Edits worked in all four builds at the reference image's size: changing `fox-1.webp` to dusk took
+83 to 192 s at 512 px, and turning a generated triangle into an outlined circle took 327 to 651 s
+at 1024 px. The runs used the `felix-ab/mflux` fork at `9bd12de` and `diffusers` from `main`
+(`0.44.0.dev0`, with `transformers` `5.27.0` and `torch` `2.15.0`).
 
 ## Quality
 
@@ -127,9 +152,9 @@ run inside `sd-server`.
 
 ### On Apple Silicon: MLX (`mflux`)
 
-If you want to experiment on a Mac with 48 GB or more of unified memory, the `ideogram-4.6` branch
-of [felix-ab/mflux](https://github.com/felix-ab/mflux/tree/ideogram-4.6) loads, quantises to 4-bit,
-and runs Ideogram 4.6 dev on Metal (and CUDA) with no code changes:
+The `ideogram-4.6` branch of [felix-ab/mflux](https://github.com/felix-ab/mflux/tree/ideogram-4.6)
+loads, quantises to 4-bit, and runs Ideogram 4.6 dev on Metal (and CUDA) with no code changes.
+See the [M1 Max measurements](#m1-max-64-gb) for resolution guidance on a 16 GB Mac.
 
 ```bash
 uv venv --python 3.12 .venv
