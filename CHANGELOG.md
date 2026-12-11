@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.4.0](https://github.com/lucharo/genimg/compare/genimg-v0.3.0...genimg-v0.4.0) (2026-12-11)
+
+
+### Features
+
+* **cli:** machine-readable output for agents ([#128](https://github.com/lucharo/genimg/issues/128)) ([7c72b79](https://github.com/lucharo/genimg/commit/7c72b79c070727febf17f709b00af982ad63e559))
+* **draw:** add NB3 mask brush, RGBA cutout, layer stack, SVG export, upscale, and 1-shot pair slot ([#134](https://github.com/lucharo/genimg/issues/134)) ([dee9e17](https://github.com/lucharo/genimg/commit/dee9e17251045b2d720e4064f58ccd9ba3ab5a1f))
+* **draw:** compact command bar redesign, light/dark theme, and vision hover previews ([eebd09c](https://github.com/lucharo/genimg/commit/eebd09c0faff00e97615834bf2e04617776e295b))
+* generate through a self-hosted image server (OpenAI-compatible, e.g. stable-diffusion.cpp) ([#141](https://github.com/lucharo/genimg/issues/141)) ([cae0a4b](https://github.com/lucharo/genimg/commit/cae0a4bcc209495a54abb37557fb444f6fc05509))
+* keep Gemini's text and thought summaries beside images ([#124](https://github.com/lucharo/genimg/issues/124)) ([88a756c](https://github.com/lucharo/genimg/commit/88a756ce9d1b5e3c4cacc78d4fc676d0a1095931))
+* **models:** add Nano Banana 3 (gdm:nb3) and 2.1 (gdm:nb2.1) ([#118](https://github.com/lucharo/genimg/issues/118)) ([53913e5](https://github.com/lucharo/genimg/commit/53913e567b9e2d0f3c480477e9e5f4191239226f))
+* **nb3:** add vision modes, upscale, custom WxH, and --example pairs ([#129](https://github.com/lucharo/genimg/issues/129)) ([efb74ba](https://github.com/lucharo/genimg/commit/efb74ba05822472a761504bed6e178dea7bd5084))
+
+
+### Bug Fixes
+
+* bound OpenAI and Azure image requests to 300 s and one retry ([#122](https://github.com/lucharo/genimg/issues/122)) ([e85e701](https://github.com/lucharo/genimg/commit/e85e70127093acac7118a7df845884223229e660))
+* **cli:** clearer errors and validation ([#135](https://github.com/lucharo/genimg/issues/135)) ([4fa0596](https://github.com/lucharo/genimg/commit/4fa0596681d75e17a75dc2627988fd1b50cf1750))
+* **draw:** Draw Studio works on phones and narrow windows ([#132](https://github.com/lucharo/genimg/issues/132)) ([1dfd3ea](https://github.com/lucharo/genimg/commit/1dfd3ea2eedab534e86d3d515ebc55b3b58d09f9))
+* **draw:** keep PNG export on all models, sticky generate CTA, non-overlapping short layout, and narrow header wrap ([c64dbc4](https://github.com/lucharo/genimg/commit/c64dbc4ab8b409b87ff358dd31ceb3f713badf35))
+* **grid:** clearer grid wording, light theme and tournament rounds ([#131](https://github.com/lucharo/genimg/issues/131)) ([56a5210](https://github.com/lucharo/genimg/commit/56a52106c3249cafad8489ca1457d6eb272d2155))
+* keep home-sibling paths absolute in dry-run and history output ([#121](https://github.com/lucharo/genimg/issues/121)) ([fe1dc1d](https://github.com/lucharo/genimg/commit/fe1dc1de1fae5cebfc2d8c139dcab84dabc88bde))
+
+
+### Documentation
+
+* add M1 Max Ideogram benchmark figures ([#143](https://github.com/lucharo/genimg/issues/143)) ([9e0513a](https://github.com/lucharo/genimg/commit/9e0513a9ecfafec18f20ee8a31a8c603a6a9993d))
+* local and self-hosted image models (Ideogram 4.6 dev on an H100 and a Mac) ([#140](https://github.com/lucharo/genimg/issues/140)) ([d2926b5](https://github.com/lucharo/genimg/commit/d2926b55133a74d3369b90cb4010475cbb2f608a))
+* **nb3:** add Nano Banana 3 vision modes guide with real CLI outputs and Draw Studio walkthrough ([#137](https://github.com/lucharo/genimg/issues/137)) ([17b0150](https://github.com/lucharo/genimg/commit/17b015063d60c9e1ef63680d35ecbc431277704b))
+* self-hosted servers are supported now ([#142](https://github.com/lucharo/genimg/issues/142)) ([6bcccf9](https://github.com/lucharo/genimg/commit/6bcccf9e4f7d85ddd82a2fddd5b1ce43c0a38459))
+* study native TypeScript generation in pi-genimg ([#133](https://github.com/lucharo/genimg/issues/133)) ([e60857e](https://github.com/lucharo/genimg/commit/e60857e0cd6cb215756330b8eeb4bad0bcefd2bc))
+
 ## [0.3.0](https://github.com/lucharo/genimg/compare/genimg-v0.2.0...genimg-v0.3.0) (2026-12-02)
 
 
