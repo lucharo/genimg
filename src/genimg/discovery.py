@@ -98,3 +98,15 @@ def get_or_probe(refresh: bool = False, cached: dict[str, Any] | None = None) ->
   probes = probe_all()
   save_cache(probes)
   return probes, 0.0
+
+
+def discover_dynamic_models(
+  cfg: dict[str, Any] | None = None,
+) -> list[tuple[str, ModelSpec, ProbeResult, str | None]]:
+  """Live discovery for providers whose models live on user-configured servers."""
+  from .providers import all_providers
+  rows: list[tuple[str, ModelSpec, ProbeResult, str | None]] = []
+  for provider in all_providers():
+    if provider.dynamic_models:
+      rows.extend(provider.discover_models(cfg=cfg))
+  return rows

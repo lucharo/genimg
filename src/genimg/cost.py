@@ -58,6 +58,9 @@ def api_equivalent(*, provider: str, model_id: str, output: dict[str, Any],
     billing = "api"
   dimensions = output.get("dimensions", {})
   width, height = dimensions.get("width"), dimensions.get("height")
+  if billing == "self-hosted":
+    return {"model_id": model_id, "usd_min": None, "usd_max": None,
+            "basis": "self_hosted", "assumptions": "Ran on a self-hosted server; no API cost."}
   if billing != "subscription":
     if provider == "openai" and oai.api_size(width, height):
       value = oai.price_at(model_id, width, height, quality)

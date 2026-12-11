@@ -17,7 +17,7 @@ MODELS = [(alias, spec) for alias, spec in registry.all_canonical().items()]
 @pytest.mark.parametrize("provider", PROVIDERS, ids=lambda p: p.name)
 def test_provider_declares_identity_and_modes(provider):
   assert provider.name and provider.label and provider.alias_prefix
-  assert provider.billing in ("api", "subscription")
+  assert provider.billing in ("api", "subscription", "self-hosted")
   assert provider.auth_modes, "a provider needs at least one auth mode"
   for cls in provider.auth_modes:
     assert issubclass(cls, AuthProfile)
@@ -92,8 +92,13 @@ def test_inferred_models_round_trip_through_the_registry(provider):
       claimed += 1
       assert inferred.provider == provider.name == spec.provider
       assert registry.resolve(spec.model_id)[1].provider == provider.name
-  if not provider.runtime_selects_model:
+  if not provider.runtime_selects_model and not provider.dynamic_models:
     assert claimed, f"{provider.name} should recognise the shape of its own registry ids"
+  if provider.dynamic_models:
+    sample = f"{provider.alias_prefix}:example-model"
+    inferred = provider.infer_model(sample)
+    assert inferred is not None and inferred.provider == provider.name
+    assert registry.resolve(sample)[1].provider == provider.name
 
 
 @pytest.mark.parametrize("provider", PROVIDERS, ids=lambda p: p.name)
@@ -104,5 +109,5 @@ def test_make_returns_a_generator_and_probe_default_is_registered(provider):
 
 
 def test_registry_lookup_errors_name_the_known_providers():
-  with pytest.raises(ValueError, match="registered: codex, google, openai"):
+  with pytest.raises(ValueError, match="registered: codex, google, openai, server"):
     providers.get("bedrock")

@@ -8,7 +8,7 @@ Schema (all optional):
   default_resolution   = "2K"           # 512 | 1K | 2K | 4K (model-dependent)
 
   [profiles.NAME]                       # one table per auth profile; NAME is yours
-  provider = "google"                   # google | openai | codex
+  provider = "google"                   # google | openai | codex | server
   auth     = "vertex_adc"               # a mode of that provider (see `genimg auth --modes`)
   project  = "my-gcp-project"           # non-secret settings the mode understands
   region   = "global"

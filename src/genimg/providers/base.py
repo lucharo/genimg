@@ -91,11 +91,17 @@ class Capabilities:
   sizes: dict[tuple[str, str], str] = field(default_factory=dict)
   default_resolution: str | None = None
   default_aspect: str | None = None
+  # Optional custom-size validator `(width, height) -> str | None`; defaults to `custom_size_error`.
+  custom_size_validator: Any = None
+
+  def check_custom_size(self, width: int, height: int) -> str | None:
+    validator = self.custom_size_validator or custom_size_error
+    return validator(width, height)
 
   def supports_size(self, resolution: str | None, aspect: str | None) -> bool:
     parsed = parse_custom_size(resolution)
     if parsed is not None:
-      return self.custom_size and aspect is None and custom_size_error(*parsed) is None
+      return self.custom_size and aspect is None and self.check_custom_size(*parsed) is None
     if self.sizes:
       return (resolution or self.default_resolution or "1K",
               aspect or self.default_aspect or "1:1") in self.sizes
@@ -104,6 +110,9 @@ class Capabilities:
     return aspect is None or aspect in self.aspect_ratios
 
   def resolved_size(self, resolution: str | None, aspect: str | None) -> str | None:
+    parsed = parse_custom_size(resolution)
+    if parsed is not None:
+      return f"{parsed[0]}x{parsed[1]}" if self.custom_size and aspect is None else None
     if not self.sizes:
       return None
     return self.sizes.get((resolution or self.default_resolution or "1K",
@@ -132,8 +141,11 @@ class Provider(ABC):
   auth_modes: ClassVar[tuple[type[AuthProfile], ...]] = ()  # detection order
   # CLI flags this provider understands beyond the shared set.
   flags: ClassVar[frozenset[str]] = frozenset()   # {"quality", "auth", "thinking", "thoughts", "region", "project"}
-  billing: ClassVar[str] = "api"           # "api" | "subscription"
+  billing: ClassVar[str] = "api"           # "api" | "subscription" | "self-hosted"
   runtime_selects_model: ClassVar[bool] = False
+  # True when the provider serves user-defined endpoints whose models come from live discovery
+  # (e.g. self-hosted servers) rather than genimg's static registry.
+  dynamic_models: ClassVar[bool] = False
   # True when the provider's list endpoint enumerates every servable model, so "missing"
   # means unavailable. False when listing can under-report (Vertex Model Garden).
   listing_is_exhaustive: ClassVar[bool] = True
@@ -188,6 +200,12 @@ class Provider(ABC):
     Default: one `probe()` per entry through the generator."""
     gen = self.make(profile)
     return {alias: gen.probe(spec.model_id, spec.region) for alias, spec in entries}
+
+  def discover_models(
+    self, cfg: dict[str, Any] | None = None,
+  ) -> list[tuple[str, "ModelSpec", ProbeResult, str | None]]:
+    """Live model listing for dynamic providers (returns (alias, spec, probe, profile_name))."""
+    return []
 
   def probe_default(self) -> tuple[str, str | None]:
     """(model_id, region) for `genimg auth --check`'s tiny live probe."""

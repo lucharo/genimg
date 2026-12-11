@@ -79,10 +79,29 @@ Estimates exclude text input, under a cent per prompt, and apply to Azure too.
 genimg records an API-equivalent price range for Codex runs, for comparison only. See
 [Codex subscription](../guide/codex-subscription.md).
 
+## Self-hosted server
+
+Any OpenAI-compatible image server (such as `stable-diffusion.cpp`'s `sd-server`) configured as a
+`provider = "server"` profile in [config.toml](config.md) works with `--model server:<name>`:
+
+- `<name>` is sent verbatim as the request's `model` field (for `sd-server`, use
+  `--model server:sd-cpp-local`).
+- `genimg models` queries `/v1/models` on each configured `server` profile and lists whatever each
+  server answers; a server that is not listening is shown as `unreachable` rather than failing the
+  listing.
+- `--resolution` (`512`, `1K`, `2K`, `4K`) and `--aspect-ratio` map to pixel widths and heights in
+  multiples of 16 (256 to 8192 per side, up to 4096×4096 in area); custom `WIDTHxHEIGHT` values
+  following those same bounds are also accepted. `--dry-run` prints the resolved pixel size.
+- `--input` and reference images go through `/v1/images/edits`.
+- No API cost is recorded (`billing = "self-hosted"` in metadata, history, `genimg cost` and grids).
+- Flags the server ignores (`--quality`, `--thinking`, `--thoughts`, `--mode batch`, `--region`,
+  `--project`, `--auth`) are refused before any request is sent.
+
 ## Other ids
 
-- An id missing from the tables still works if it matches `gpt-image-*` (OpenAI) or
-  `gemini-*-image*` or `gemini-nano-banana-*` (Google), dated snapshots included.
+- An id missing from the tables still works if it matches `gpt-image-*` (OpenAI),
+  `gemini-*-image*` or `gemini-nano-banana-*` (Google), dated snapshots included, or
+  `server:<name>` for a configured self-hosted server profile.
 - `gdm:imagen4` errors and points to `gdm:nb2`, because Google retired Imagen 4.
 
 ## Prices last checked

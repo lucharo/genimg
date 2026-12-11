@@ -151,7 +151,8 @@ class AuthJsonTests(unittest.TestCase):
     }}
     infos = {"google": AuthInfo("direct", "env", "-", "GEMINI_API_KEY", True),
              "openai": _READY_OPENAI,
-             "codex": AuthInfo("login", "codex", "-", "ChatGPT", True)}
+             "codex": AuthInfo("login", "codex", "-", "ChatGPT", True),
+             "server": AuthInfo("unset", "-", "-", "-", False, hint="Configure a server profile.")}
     with patch.object(cli.discovery, "load_fresh_cache", return_value=cache), \
          patch.object(cli.auth_resolve, "all_info", return_value=infos):
       result = CliRunner().invoke(cli._app, ["auth", "--json"])
@@ -159,7 +160,8 @@ class AuthJsonTests(unittest.TestCase):
     self.assertEqual(result.exit_code, 0, result.output)
     counts = {name: (row["runtime_selected"], row["models_listed"], row["models_total"])
               for name, row in json.loads(result.stdout).items()}
-    self.assertEqual(counts, {"google": (False, 1, 2), "openai": (False, 1, 1), "codex": (True, None, None)})
+    self.assertEqual(counts, {"google": (False, 1, 2), "openai": (False, 1, 1),
+                              "codex": (True, None, None), "server": (False, None, None)})
 
 
 class HistoryJsonTests(unittest.TestCase):

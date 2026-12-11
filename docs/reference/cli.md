@@ -13,7 +13,7 @@ genimg "PROMPT" [REF_PATHS...] [OPTIONS]
 
 | Flag | Short | Values | Notes |
 | --- | --- | --- | --- |
-| `--model` | `-m` | alias or model id | Required unless a default is saved. `gdm:nb2`, `oai:gi2`, `codex:image`, `gpt-image-2`, … |
+| `--model` | `-m` | alias or model id | Required unless a default is saved. `gdm:nb2`, `oai:gi2`, `codex:image`, `server:sd-cpp-local`, `gpt-image-2`, … |
 | `--profile` | | profile name | A `[profiles.NAME]` table in config.toml. Default: the provider's profile, else env detection. |
 | `--name` | | text | Label recorded in history. |
 | `--input` | `-i` | path | Image to edit. |
@@ -27,7 +27,7 @@ genimg "PROMPT" [REF_PATHS...] [OPTIONS]
 | `--deltas` | | `"a, b, c"` or `@file` | Your own deltas for takes 2 to n. Implies `--diverse`. Parallel mode only. |
 | `--mode` | | `parallel` \| `batch` | `batch` sends one n-image request. Gemini only. |
 | `--aspect-ratio` | `-a` | `1:1 16:9 9:16 4:3 3:4 …` | Depends on the model; see [Models](models.md). |
-| `--resolution` | `-r` | `512 1K 2K 4K 8K` or `WxH` | Depends on the model; `gdm:nb3` accepts custom `WxH` (`262,144–4,250,000` total px, sides ≥ 64 px, aspect 1:8–8:1, e.g. `1440x900`). |
+| `--resolution` | `-r` | `512 1K 2K 4K 8K` or `WxH` | Depends on the model; `gdm:nb3` accepts custom `WxH` (`262,144–4,250,000` total px, sides ≥ 64 px, aspect 1:8–8:1, e.g. `1440x900`); `server:<name>` accepts `512 1K 2K 4K` or custom `WxH` in multiples of 16 (256–8192 px, area ≤ 4096×4096). |
 | `--output` | `-o` | path | Default `~/.genimg/generations/<id>.png`, with `_1` to `_n` for several takes. |
 | `--grid` | `-g` | | With 2 or more takes, also writes an HTML grid. |
 | `--open` | | | Opens the grid, or the image, in the browser. |
@@ -79,14 +79,15 @@ genimg auth \
 
 | Flag | Effect |
 | --- | --- |
-| `--check` | Runs a tiny live generation per provider. Codex checks the login only. |
+| `--check` | Runs a tiny live generation per provider. Codex checks the login only; self-hosted servers probe `/v1/models` (free). |
 | `--json` | JSON output. `models_listed` and `models_total` count the cached probes of registry models; a provider that picks its own model (`runtime_selected: true`, Codex) has `null` counts, and its `ok` is its readiness. |
 | `--modes` | Lists every auth mode and the env vars it detects. |
 
 ## genimg models { data-toc-label="models" }
 
 - Lists every model, its alias, and whether the provider's model list includes it. Cached for 5 days,
-  except rows that failed on auth, which are probed again on the next run.
+  except rows that failed on auth, which are probed again on the next run. Configured `server`
+  profiles are queried live via `/v1/models` and shown as `unreachable` when not listening.
 
 ```text
 genimg models \
@@ -239,7 +240,8 @@ genimg skills path [SKILL]
 - A `2` alone does not prove a request reached the provider.
 - An OpenAI or Azure image request that sends nothing back for 300 seconds is tried once more, then
   fails with exit `2` and a message naming the limit. Codex runs have their own five-minute limit
-  and no retry.
+  and no retry. Self-hosted `server` profiles use `timeout_seconds` (default 900 s) with no
+  automatic retry.
 - Errors go to stderr. A generation also sends its notes, warnings and progress there, so stdout
   carries only the plan and results. Readouts such as `genimg auth` print their hints on stdout as
   part of the table.

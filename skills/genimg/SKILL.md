@@ -22,6 +22,7 @@ description: Generate and edit raster images with the genimg CLI (OpenAI GPT Ima
 | Photographic or painterly quality | `gdm:nbp` (Gemini 3 Pro Image) |
 | Structured diagrams: arrows, labelled cells, fixed layout | `gdm:nb2` to explore, `gdm:nbp` for finals (see *Diagrams*) |
 | No API key, the user's ChatGPT subscription | `codex:image` |
+| Self-hosted OpenAI-compatible image server (e.g. `sd-server`) | `server:<name>` (e.g. `server:sd-cpp-local`, configured as a `provider = "server"` profile) |
 
 `genimg models` lists every model; `--aliases` adds the alias mappings. `genimg models --json` gives each model's aliases, resolutions, aspect ratios, pixel sizes, qualities, thinking levels, max inputs and unit prices.
 

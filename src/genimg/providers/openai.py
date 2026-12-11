@@ -210,6 +210,37 @@ def quality_options(model_id: str) -> list[str]:
   return ["low", "medium", "high", "auto"]
 
 
+def _extract_error_reason(body: Any) -> str | None:
+  """Pull a human-readable error message out of an API error body (string or dict)."""
+  if isinstance(body, str):
+    return body.strip() or None
+  if isinstance(body, dict):
+    inner = body.get("error")
+    if isinstance(inner, str) and inner.strip():
+      return inner.strip()
+    if isinstance(inner, dict):
+      msg = inner.get("message")
+      if isinstance(msg, str) and msg.strip():
+        return msg.strip()
+    msg = body.get("message")
+    if isinstance(msg, str) and msg.strip():
+      return msg.strip()
+  return None
+
+
+def api_error_detail(err: APIStatusError) -> str:
+  """Extract the server's reason from an OpenAI SDK APIStatusError.
+
+  Servers like stable-diffusion.cpp's sd-server answer `{"error": "<text>"}`, and some
+  OpenAI/Azure errors carry nested `{"error": {"message": "<text>"}}`. Reading `err.body`
+  gives the user the actual reason (e.g. "prompt required") rather than only "Error code: 400".
+  """
+  reason = _extract_error_reason(getattr(err, "body", None))
+  if reason:
+    return reason[:200]
+  return str(err)[:200]
+
+
 def size_error(resolution: str | None, aspect_ratio: str | None, model_id: str = "") -> str:
   """Explain why a (resolution, aspect) pair is not in `model_id`'s size table."""
   res, ar = resolution or "1K", aspect_ratio or "1:1"
@@ -295,7 +326,7 @@ class OpenAIImageGen(IImageGen):
         "Run `genimg auth` to inspect."
       ) from e
     except APIStatusError as e:
-      raise RuntimeError(f"OpenAI API error {e.status_code}: {str(e)[:200]}") from e
+      raise RuntimeError(f"OpenAI API error {e.status_code}: {api_error_detail(e)}") from e
     except APITimeoutError as e:
       attempts = auth_openai.MAX_RETRIES + 1
       raise RuntimeError(
@@ -322,7 +353,7 @@ class OpenAIImageGen(IImageGen):
       return ProbeResult(model=model, status="auth", detail=str(e)[:200])
     except APIStatusError as e:
       status = "403" if e.status_code == 403 else ("404" if e.status_code == 404 else "error")
-      return ProbeResult(model=model, status=status, detail=f"{e.status_code}: {str(e)[:200]}")
+      return ProbeResult(model=model, status=status, detail=f"{e.status_code}: {api_error_detail(e)}")
     except Exception as e:
       return ProbeResult(model=model, status="error", detail=f"{type(e).__name__}: {str(e)[:200]}")
 
@@ -381,7 +412,7 @@ class OpenAIProvider(Provider):
       return error_results(entries, "auth", str(e))
     except APIStatusError as e:
       status = "403" if e.status_code == 403 else ("404" if e.status_code == 404 else "error")
-      return error_results(entries, status, f"{e.status_code}: {str(e)}")
+      return error_results(entries, status, f"{e.status_code}: {api_error_detail(e)}")
     except Exception as e:
       return error_results(entries, "error", f"{type(e).__name__}: {e}")
 

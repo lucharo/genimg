@@ -581,12 +581,16 @@ def _info_panel(meta: dict[str, Any] | None, cost: float | None, estimate: bool 
 
   meta = meta or {}
   model = " · ".join(str(v) for v in (meta.get("alias"), meta.get("model_id")) if v)
+  outputs = meta.get("outputs") or []
+  billing = pricing.billing_label(meta) if meta else None
+  show_equiv = "api_equivalent_cost" in meta and billing != "self-hosted"
+  show_reported = provenance.has_manifest(outputs)
   rows: list[tuple[str, Any, str]] = [
     ("model", model or None, ""),
     ("provider", meta.get("provider"), ""),
-    ("billing", pricing.billing_label(meta) if meta else None, ""),
-    ("reported generator", provenance.describe(meta["outputs"]) + " (C2PA, unverified)" if "api_equivalent_cost" in meta else None, ""),
-    ("API equivalent", pricing.format_equivalent(meta["api_equivalent_cost"]) + " (theoretical, rough, output only)" if "api_equivalent_cost" in meta else None, ""),
+    ("billing", billing, ""),
+    ("reported generator", provenance.describe(outputs) + " (C2PA, unverified)" if show_reported else None, ""),
+    ("API equivalent", pricing.format_equivalent(meta["api_equivalent_cost"]) + " (theoretical, rough, output only)" if show_equiv else None, ""),
     ("edit input", Path(meta["input"]).name if meta.get("input") else None, ""),
   ]
   rows.extend(
@@ -610,6 +614,8 @@ def _info_panel(meta: dict[str, Any] | None, cost: float | None, estimate: bool 
       rows.append((f"model text #{i}", out.get("text"), " said"))
   if cost is not None:
     rows.append(("est. cost" if estimate else "cost", f"${cost:.2f}" if estimate else f"${cost:.4f}", " cost"))
+  elif billing == "self-hosted":
+    rows.append(("cost", "self-hosted server (no API cost)", ""))
   html_rows = "".join(
     f'<div class="row{css}">'
     f'<span class="k">{html.escape(k)}</span>'
@@ -666,7 +672,12 @@ def render(images: list[Path], output: Path, *, embed: bool = True,
   elif meta is not None and "cost_usd_estimated" in meta:
     cost = None  # Explicitly unpriced; do not substitute another model's estimate.
   elif include_cost and provider is not None:
-    cost = sum(costs)
+    from .providers import get as _get_provider
+    try:
+      _billing = _get_provider(provider).billing
+    except ValueError:
+      _billing = "api"
+    cost = sum(costs) if _billing == "api" else None
   else:
     cost = None
 

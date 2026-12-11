@@ -22,7 +22,7 @@ import questionary
 from rich.console import Console
 from rich.markup import escape
 
-from . import config, providers, registry
+from . import config, discovery, providers, registry
 from .auth.base import AuthProfile, SecretSpec
 
 console = Console()
@@ -188,11 +188,10 @@ def _detect_modes(provider: providers.Provider, cfg: dict[str, Any]):
 def _setup_provider(provider: providers.Provider, cfg: dict[str, Any]) -> bool:
   """Offer the provider's auth modes; save a validated table under the provider's configured
   profile name (see _detect_modes). Returns True when a profile was saved."""
-  profiles = cfg.setdefault("profiles", {})
   console.print(f"\n[bold cyan]{provider.label}[/bold cyan]")
   name, candidates, detected, existing = _detect_modes(provider, cfg)
 
-  if len(candidates) == 1 and not candidates[0].env_vars and not candidates[0].secret:
+  if len(candidates) == 1 and not candidates[0].env_vars and not candidates[0].secret and not candidates[0].settings_spec:
     # Login-style providers (Codex): nothing to fetch, just opt in.
     p = candidates[0]
     if not detected[p.mode]:
@@ -203,7 +202,7 @@ def _setup_provider(provider: providers.Provider, cfg: dict[str, Any]) -> bool:
     if not use:
       _forget_provider(provider.name, name, cfg)
       return False
-    profiles[name] = {"provider": provider.name, "auth": p.mode}
+    cfg.setdefault("profiles", {})[name] = {"provider": provider.name, "auth": p.mode}
     return True
 
   pick = questionary.select(
@@ -221,7 +220,7 @@ def _setup_provider(provider: providers.Provider, cfg: dict[str, Any]) -> bool:
     if chosen.secret is not None:
       if not _fetch_secret(chosen.secret):
         return False
-    else:
+    elif not chosen.settings_spec:
       console.print(f"[yellow]{chosen.label}: {chosen.detail()} — then re-run `genimg setup`.[/yellow]")
       return False
 
@@ -237,7 +236,14 @@ def _setup_provider(provider: providers.Provider, cfg: dict[str, Any]) -> bool:
       raise KeyboardInterrupt
     value = value.strip()
     if value:
-      chosen.settings[setting.key] = value
+      if setting.key == "timeout_seconds":
+        try:
+          num = float(value)
+          chosen.settings[setting.key] = int(num) if num.is_integer() else num
+        except ValueError:
+          chosen.settings[setting.key] = value
+      else:
+        chosen.settings[setting.key] = value
     elif setting.required:
       console.print(f"[red]{setting.key} is required for {chosen.label}.[/red]")
       return False
@@ -246,7 +252,7 @@ def _setup_provider(provider: providers.Provider, cfg: dict[str, Any]) -> bool:
 
   if not _run_validation(provider.label, chosen.validate):
     return False
-  profiles[name] = {"provider": provider.name, "auth": chosen.mode, **chosen.settings}
+  cfg.setdefault("profiles", {})[name] = {"provider": provider.name, "auth": chosen.mode, **chosen.settings}
   return True
 
 
@@ -257,10 +263,11 @@ def _setup_provider_unattended(provider: providers.Provider, cfg: dict[str, Any]
   ordered = sorted(candidates, key=lambda p: not (existing and existing.get("auth") == p.mode))
   found = [p for p in ordered if detected[p.mode]]
   if not found:
-    login_style = len(candidates) == 1 and not candidates[0].env_vars  # Codex: its hint says how
+    login_style = len(candidates) == 1 and not candidates[0].env_vars and not candidates[0].settings_spec
     if login_style:
       _forget_provider(provider.name, name, cfg)  # as the wizard does for a logged-out Codex
-    why = candidates[0].detail() if login_style else "`genimg auth --modes` lists the env vars"
+    why = (candidates[0].detail() if login_style or not candidates[0].env_vars
+           else "`genimg auth --modes` lists the env vars")
     return False, f"skipped: no credentials detected ({why})"
   failures = []
   for chosen in found:
@@ -303,7 +310,8 @@ def _setup_default_model(cfg: dict[str, Any]) -> None:
   """Offer to set a default model so `genimg PROMPT` works without -m (ADR 0001).
 
   There is no hardcoded default; the user picks from the models their configured
-  profiles cover, or skips and passes -m each run.
+  profiles cover (including live models from configured self-hosted servers), or skips
+  and passes -m each run.
   """
   configured = {t.get("provider") for t in (cfg.get("profiles") or {}).values() if isinstance(t, dict)}
   models = [
@@ -314,6 +322,18 @@ def _setup_default_model(cfg: dict[str, Any]) -> None:
     )
     if spec.provider in configured
   ]
+  seen = {alias for alias, _ in models}
+  # Only offer dynamic models from each provider's default (first-declared) profile, matching
+  # what auth resolution uses when no --profile flag is passed.
+  default_profiles = {
+    p.name: next(iter(config.profiles_for(p.name, cfg)), None)
+    for p in providers.all_providers() if p.dynamic_models
+  }
+  for alias, spec, probe, prof_name in discovery.discover_dynamic_models(cfg=cfg):
+    if (spec.provider in configured and probe.status == "listed"
+        and prof_name == default_profiles.get(spec.provider) and alias not in seen):
+      seen.add(alias)
+      models.append((alias, spec))
   if not models:
     return
   current = cfg.get("default_model")
@@ -417,8 +437,19 @@ def _print_saved(cfg: dict[str, Any]) -> None:
   if cfg.get("default_model"):
     console.print(f"  default model: {cfg['default_model']}")
   configured = [t["provider"] for t in cfg["profiles"].values()]
-  test_model = ("" if cfg.get("default_model")
-                else " -m codex:image" if configured == ["codex"]
-                else " -m gdm:nb2" if "google" in configured
-                else " -m oai:gi2")
+  if cfg.get("default_model"):
+    test_model = ""
+  elif "google" in configured:
+    test_model = " -m gdm:nb2"
+  elif "openai" in configured:
+    test_model = " -m oai:gi2"
+  elif "codex" in configured:
+    test_model = " -m codex:image"
+  elif "server" in configured:
+    first_profile = next(iter(config.profiles_for("server", cfg)), None)
+    listed = [alias for alias, _, probe, prof_name in discovery.discover_dynamic_models(cfg=cfg)
+              if probe.status == "listed" and prof_name == first_profile]
+    test_model = f" -m {listed[0]}" if listed else " -m server:sd-cpp-local"
+  else:
+    test_model = " -m oai:gi2"
   console.print(f"\n[dim]inspect: `genimg auth`  •  test: `genimg \"a robot\"{test_model} -o /tmp/r.png`[/dim]")
