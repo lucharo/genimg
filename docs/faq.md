@@ -84,6 +84,14 @@ npx skills add lucharo/genimg
 `npx skills update` refreshes them. `genimg skills` only prints this command; there is no install
 subcommand, so one tool owns your skill links. See [Skills](skills/index.md).
 
+## Can I run a local or self-hosted image model?
+
+`genimg` talks only to hosted providers today; support for pointing it at a self-hosted
+OpenAI-compatible server like `stable-diffusion.cpp`'s `sd-server` is tracked in
+[#138](https://github.com/lucharo/genimg/issues/138). For benchmarks on an H100 and an M4 Pro
+MacBook (and why fully local on a laptop isn't practical yet), see
+[Local and self-hosted image models](guide/local-and-self-hosted-models.md).
+
 ## Which Python versions does genimg support?
 
 3.11 to 3.14, and CI runs the tests on all four. `uv tool install genimg` picks a supported Python

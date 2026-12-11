@@ -19,6 +19,7 @@ nav = [
     { "Input and reference images" = "guide/input-images.md" },
     { "Nano Banana 3 vision modes" = "guide/nano-banana-3-vision.md" },
     { "Codex subscription" = "guide/codex-subscription.md" },
+    { "Local and self-hosted image models" = "guide/local-and-self-hosted-models.md" },
   ] },
   { "Visual tools" = [
     { "Grid and carousel" = "visual-tools/grid.md" },
