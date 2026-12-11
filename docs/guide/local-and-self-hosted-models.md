@@ -159,7 +159,8 @@ url      = "http://gpu-box:1234/v1"
 genimg "a minimal fox logo" -m server:sd-cpp-local -r 1K -a 1:1
 ```
 
-`-r` and `-a` resolve to any width and height in steps of 16, `-i` and reference images go through
+`-r` and `-a` resolve to a width and height in steps of 16 (256 to 8192 pixels a side, at most
+4096×4096 in area; `-r WIDTHxHEIGHT` sets one directly), `-i` and reference images go through
 the server's edit route, `-n` asks for all images in one request (unless `-d` gives each its own
 prompt), and no API cost is recorded. The
 optional `key_env` and `timeout_seconds` settings are in [config.toml](../reference/config.md).
