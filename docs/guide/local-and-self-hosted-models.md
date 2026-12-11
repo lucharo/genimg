@@ -144,9 +144,23 @@ heavy background load).
 
 ## Where genimg stands
 
-Today, `genimg` talks only to hosted providers (Google Gemini, OpenAI, and Codex), and it will not
-bundle a local inference runtime.
+`genimg` does not bundle a local inference runtime, but it can generate through a server you run.
+Add a `server` profile pointing at any OpenAI-compatible image server, such as `sd-server`, and pick
+its model with `-m server:<name>`:
 
-Pointing `genimg` at a self-hosted OpenAI-compatible server such as `sd-server` (a custom
-`base_url`, optional API key, arbitrary `WxH` dimensions in multiples of 16, and server error
-messages) is tracked in [issue #138](https://github.com/lucharo/genimg/issues/138).
+```toml
+[profiles.gpu]
+provider = "server"
+auth     = "server"
+url      = "http://gpu-box:1234/v1"
+```
+
+```bash
+genimg "a minimal fox logo" -m server:sd-cpp-local -r 1K -a 1:1
+```
+
+`-r` and `-a` resolve to a width and height in steps of 16 (256 to 8192 pixels a side, at most
+4096×4096 in area; `-r WIDTHxHEIGHT` sets one directly), `-i` and reference images go through
+the server's edit route, `-n` asks for all images in one request (unless `-d` gives each its own
+prompt), and no API cost is recorded. The
+optional `key_env` and `timeout_seconds` settings are in [config.toml](../reference/config.md).
