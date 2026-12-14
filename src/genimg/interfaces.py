@@ -1,12 +1,14 @@
 """Provider-neutral types + IImageGen base class with shared parallel template."""
 from __future__ import annotations
 
+import io
 import re
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import ClassVar, Literal, get_args
 
+from PIL import Image
 from pydantic import BaseModel, Field, field_validator
 
 Resolution = Literal["512", "1K", "2K", "4K", "8K"]
@@ -149,6 +151,44 @@ def avoid_input_collision(candidate: Path, reserved: set[Path]) -> Path:
       reserved.add(alt.expanduser().resolve(strict=False))
       return alt
   raise RuntimeError(f"could not pick a non-colliding output path for {candidate}")
+
+
+# Output suffix -> the format written there. Other suffixes (.svg) get the bytes as they came.
+_SUFFIX_FORMAT = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
+# Pillow's docs advise against JPEG quality above 95: larger files, no visible gain.
+_JPEG_QUALITY = 95
+
+
+def write_image(raw: bytes, target: Path) -> Path:
+  """Write a provider's image bytes to `target` in the format its suffix names.
+
+  Bytes already in that format are written untouched, keeping RGBA alpha and C2PA chunks.
+  Other raster bytes are re-encoded with Pillow, so a JPEG answer saved to a .png path is a
+  real PNG (#144). Alpha is flattened onto white for JPEG, which has none. Bytes Pillow cannot
+  read (SVG XML) are written as they came."""
+  target.parent.mkdir(parents=True, exist_ok=True)
+  fmt = _SUFFIX_FORMAT.get(target.suffix.lower())
+  try:
+    img = Image.open(io.BytesIO(raw)) if fmt else None
+  except OSError:  # includes UnidentifiedImageError
+    img = None
+  if img is None:
+    target.write_bytes(raw)
+    return target
+  with img:
+    if img.format == fmt:
+      target.write_bytes(raw)
+      return target
+    if fmt != "JPEG":
+      img.save(target, format=fmt)
+      return target
+    out = img
+    if img.mode not in ("RGB", "L"):
+      rgba = img.convert("RGBA")
+      out = Image.new("RGB", rgba.size, "white")
+      out.paste(rgba, mask=rgba.getchannel("A"))
+    out.save(target, format=fmt, quality=_JPEG_QUALITY)
+  return target
 
 
 class ProbeResult(BaseModel):

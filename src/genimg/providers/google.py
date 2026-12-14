@@ -25,6 +25,7 @@ from ..interfaces import (
   Usage,
   avoid_input_collision,
   input_paths_set,
+  write_image,
 )
 from .base import ALL_ASPECTS, Capabilities, Provider, parse_custom_size, usd_for_usage
 from .listing import error_results, listed_model_ids, results_from_model_ids
@@ -249,19 +250,13 @@ def count_two_step_8k(paths: list[Path]) -> int:
 
 
 def _write_inline_part(part: Any, target: Path) -> Path:
-  """Save one Gemini inline_data part cleanly, preserving SVG XML and lossless RGBA PNG bytes."""
+  """Save one Gemini inline_data part in the format `target`'s suffix names (SVG XML as is)."""
+  raw = getattr(part.inline_data, "data", None)
+  if isinstance(raw, (bytes, bytearray)):
+    # Not part.as_image().save(): google-genai writes the bytes verbatim, so a JPEG
+    # answer landed in a .png path unconverted (#144).
+    return write_image(bytes(raw), target)
   target.parent.mkdir(parents=True, exist_ok=True)
-  inline = part.inline_data
-  mime = (getattr(inline, "mime_type", None) or "").lower()
-  raw = getattr(inline, "data", None)
-  if mime == "image/svg+xml" and isinstance(raw, (bytes, bytearray)):
-    target.write_bytes(bytes(raw))
-    return target
-  expected_ext = _MIME_EXT.get(mime)
-  if isinstance(raw, (bytes, bytearray)) and expected_ext and target.suffix.lower() == expected_ext:
-    # Writing raw PNG/JPEG/WebP bytes keeps RGBA alpha and C2PA chunks untouched.
-    target.write_bytes(bytes(raw))
-    return target
   part.as_image().save(target)
   return target
 

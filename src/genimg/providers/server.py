@@ -36,7 +36,7 @@ from ..auth.server import (
   ServerAuth,
   get_client,
 )
-from ..interfaces import GenerateRequest, IImageGen, ProbeResult, Usage
+from ..interfaces import GenerateRequest, IImageGen, ProbeResult, Usage, write_image
 from .base import ALL_ASPECTS, Capabilities, Provider, parse_custom_size
 from .openai import api_error_detail, usage_from
 
@@ -286,9 +286,7 @@ class ServerImageGen(IImageGen):
       raw = self._fetch_image_url(img_url.strip(), profile if isinstance(profile, ServerAuth) else None)
     else:
       raise RuntimeError("Self-hosted server returned no image data (missing b64_json and url).")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(raw)
-    return out
+    return write_image(raw, out)
 
   def generate(self, req: GenerateRequest):
     if req.mode == "batch":

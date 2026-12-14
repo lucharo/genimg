@@ -336,6 +336,17 @@ def test_generation_end_to_end_against_stand_in_server(isolated_genimg, monkeypa
   }
 
 
+def test_server_png_answer_for_jpg_output_is_saved_as_jpeg(isolated_genimg):
+  with StandInSDServer() as srv:
+    _write_server_profile(srv.base_url)
+    out = isolated_genimg / "fox.jpg"
+    result = CliRunner().invoke(cli._app, ["a fox", "-m", "server:sd-cpp-local", "-o", str(out)])
+
+  assert result.exit_code == 0, result.output
+  with Image.open(out) as img:
+    assert img.format == "JPEG"
+
+
 def test_edit_with_input_and_reference_sends_all_images(isolated_genimg):
   img_in = isolated_genimg / "input.png"
   img_ref = isolated_genimg / "ref.png"
