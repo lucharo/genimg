@@ -163,14 +163,14 @@ _FORMAT_SUFFIX = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
 _JPEG_QUALITY = 95
 
 
-def write_image(raw: bytes, target: Path, keep_format: bool = False) -> Path:
+def write_image(raw: bytes, target: Path, req: GenerateRequest | None = None) -> Path:
   """Write a provider's image bytes to `target` in the format its suffix names; return the path.
 
   Bytes already in that format are written untouched, keeping RGBA alpha and C2PA chunks.
   Other raster bytes are re-encoded with Pillow, so a JPEG answer saved to a .png path is a
   real PNG (#144). Transparency is flattened onto white for JPEG, which has none. Bytes Pillow cannot
-  read (SVG XML) are written as they came. With `keep_format`, mismatched bytes are written
-  untouched under their own suffix instead (`x.png` becomes `x.jpg`)."""
+  read (SVG XML) are written as they came. When `req.keep_model_format` is set, mismatched
+  bytes are written untouched under their own suffix instead (`x.png` becomes `x.jpg`)."""
   target.parent.mkdir(parents=True, exist_ok=True)
   fmt = _SUFFIX_FORMAT.get(target.suffix.lower())
   try:
@@ -181,8 +181,10 @@ def write_image(raw: bytes, target: Path, keep_format: bool = False) -> Path:
     target.write_bytes(raw)
     return target
   with img:
-    if keep_format and img.format != fmt and img.format in _FORMAT_SUFFIX:
-      target, fmt = target.with_suffix(_FORMAT_SUFFIX[img.format]), img.format
+    if req is not None and req.keep_model_format and img.format != fmt and img.format in _FORMAT_SUFFIX:
+      # The new suffix was never checked against the inputs: x.png is free, but x.jpg may be the input.
+      target = avoid_input_collision(target.with_suffix(_FORMAT_SUFFIX[img.format]), input_paths_set(req))
+      fmt = img.format
     if img.format == fmt:
       target.write_bytes(raw)
       return target

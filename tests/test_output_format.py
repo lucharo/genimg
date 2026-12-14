@@ -81,13 +81,25 @@ def test_bytes_already_matching_or_unreadable_are_written_untouched(tmp_path, ra
 
 
 @pytest.mark.parametrize("name,expected", [("out.png", "out.jpg"), ("out.jpeg", "out.jpeg")])
-def test_keep_format_writes_mismatched_bytes_untouched_under_their_own_suffix(tmp_path, name, expected):
+def test_kept_format_writes_mismatched_bytes_untouched_under_their_own_suffix(tmp_path, name, expected):
   raw = _encoded("JPEG")
 
-  out = write_image(raw, tmp_path / name, keep_format=True)
+  req = GenerateRequest(prompt="x", output=tmp_path / name, model="m", keep_model_format=True)
+
+  out = write_image(raw, tmp_path / name, req)
 
   assert (out.name, out.read_bytes()) == (expected, raw)
   assert [p.name for p in tmp_path.iterdir()] == [expected]
+
+
+def test_kept_format_never_overwrites_an_input_with_the_new_suffix(tmp_path):
+  photo = tmp_path / "photo.jpg"
+  photo.write_bytes(b"the input")
+  req = GenerateRequest(prompt="x", output=tmp_path / "photo.png", model="m", input=photo, keep_model_format=True)
+
+  out = write_image(_encoded("JPEG"), tmp_path / "photo.png", req)
+
+  assert (out.name, photo.read_bytes()) == ("photo_out1.jpg", b"the input")
 
 
 def _gemini_client(raw: bytes, mime: str) -> SimpleNamespace:
