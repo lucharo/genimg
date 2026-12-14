@@ -339,7 +339,7 @@ class OpenAIImageGen(IImageGen):
   def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
     out = self.safe_output_path(req, i)
     resp = self._request(req)
-    return write_image(base64.b64decode(resp.data[0].b64_json), out), usage_from(resp)
+    return write_image(base64.b64decode(resp.data[0].b64_json), out, req.keep_model_format), usage_from(resp)
 
   def probe(self, model: str, region: str | None = None) -> ProbeResult:
     try:

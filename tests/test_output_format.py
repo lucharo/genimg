@@ -48,6 +48,24 @@ def test_transparent_png_saved_to_jpeg_path_is_flattened_onto_white(tmp_path, su
     assert img.getpixel((0, 0)) == (255, 255, 255)
 
 
+def test_cmyk_jpeg_saved_to_png_path_becomes_an_rgb_png(tmp_path):
+  out = write_image(_encoded("JPEG", "CMYK", (0, 255, 255, 0)), tmp_path / "out.png")
+
+  with Image.open(out) as img:
+    assert (img.format, img.mode) == ("PNG", "RGB")
+
+
+def test_colour_keyed_png_saved_to_jpeg_path_is_flattened_onto_white(tmp_path):
+  # An RGB PNG with a tRNS chunk: transparent without an alpha channel.
+  buf = io.BytesIO()
+  Image.new("RGB", (12, 8), (0, 0, 0)).save(buf, format="PNG", transparency=(0, 0, 0))
+
+  out = write_image(buf.getvalue(), tmp_path / "out.jpg")
+
+  with Image.open(out) as img:
+    assert img.getpixel((0, 0)) == (255, 255, 255)
+
+
 @pytest.mark.parametrize("raw,name", [
   (_encoded("PNG", "RGBA", (10, 20, 30, 128)), "out.png"),
   (_encoded("JPEG"), "out.jpg"),
@@ -62,10 +80,24 @@ def test_bytes_already_matching_or_unreadable_are_written_untouched(tmp_path, ra
   assert out.read_bytes() == raw
 
 
+@pytest.mark.parametrize("name,expected", [("out.png", "out.jpg"), ("out.jpeg", "out.jpeg")])
+def test_keep_format_writes_mismatched_bytes_untouched_under_their_own_suffix(tmp_path, name, expected):
+  raw = _encoded("JPEG")
+
+  out = write_image(raw, tmp_path / name, keep_format=True)
+
+  assert (out.name, out.read_bytes()) == (expected, raw)
+  assert [p.name for p in tmp_path.iterdir()] == [expected]
+
+
+def _gemini_client(raw: bytes, mime: str) -> SimpleNamespace:
+  part = types.Part.from_bytes(data=raw, mime_type=mime)
+  return SimpleNamespace(models=SimpleNamespace(generate_content=lambda **_: SimpleNamespace(parts=[part])))
+
+
 def test_gemini_jpeg_answer_for_png_output_is_saved_as_png(tmp_path):
   # The #144 route: gdm:nb3 answers image/jpeg; google-genai's own Image.save would write it verbatim.
-  part = types.Part.from_bytes(data=_encoded("JPEG"), mime_type="image/jpeg")
-  client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **_: SimpleNamespace(parts=[part])))
+  client = _gemini_client(_encoded("JPEG"), "image/jpeg")
   out = tmp_path / "x.png"
   req = GenerateRequest(prompt="x", output=out, model="gemini-nano-banana-3", n=1)
 
@@ -76,18 +108,50 @@ def test_gemini_jpeg_answer_for_png_output_is_saved_as_png(tmp_path):
   assert out.read_bytes()[:8] == PNG_MAGIC
 
 
-def test_openai_png_answer_for_jpg_output_is_saved_as_jpeg(tmp_path):
+@pytest.mark.parametrize("sent,output,expected", [
+  ("PNG", "out.jpg", "out.jpg"),  # an explicit suffix wins: converted
+  ("JPEG", None, ".jpg"),         # no -o: kept as sent
+])
+def test_openai_answer_lands_in_the_expected_format(tmp_path, sent, output, expected):
   client = MagicMock()
   client.images.generate.return_value = SimpleNamespace(
-    data=[SimpleNamespace(b64_json=base64.b64encode(_encoded("PNG")).decode())])
-  out = tmp_path / "out.jpg"
+    data=[SimpleNamespace(b64_json=base64.b64encode(_encoded(sent)).decode())])
+  args = ["a circle", "-m", "oai:gi2"] + (["-o", str(tmp_path / output)] if output else [])
 
   with (
     patch.object(openai, "get_client", return_value=client),
     patch.object(cli.config, "load", return_value={}),
     patch.object(metadata, "META_DIR", tmp_path / "meta"),
+    patch.object(metadata, "GEN_DIR", tmp_path / "gen"),
   ):
-    result = CliRunner().invoke(cli._app, ["a circle", "-m", "oai:gi2", "-o", str(out)])
+    result = CliRunner().invoke(cli._app, args)
 
   assert result.exit_code == 0, result.output
-  assert _format_and_size(out) == ("JPEG", (12, 8))
+  out = tmp_path / output if output else next((tmp_path / "gen").iterdir())
+  assert (out.name if output else out.suffix, _format_and_size(out)[0]) == (expected, "JPEG")
+
+
+@pytest.mark.parametrize("command", [
+  ["an apple"],
+  ["an apple", "-n", "2", "--mode", "batch"],  # one call asked for two; the fake sends one
+  ["upscale", "INPUT"],
+], ids=["generate", "batch", "upscale"])
+def test_default_output_keeps_the_jpeg_gdm_nb3_sent(tmp_path, command):
+  # No -o: the .png suffix is only genimg's default, so the JPEG and its Content Credentials stay as sent.
+  raw = _encoded("JPEG")
+  source = tmp_path / "in.png"
+  Image.new("RGB", (12, 8)).save(source)
+  args = [str(source) if a == "INPUT" else a for a in command] + ["-m", "gdm:nb3"]
+
+  with (
+    patch.object(google, "get_client", return_value=_gemini_client(raw, "image/jpeg")),
+    patch.object(cli.config, "load", return_value={}),
+    patch.object(metadata, "META_DIR", tmp_path / "meta"),
+    patch.object(metadata, "GEN_DIR", tmp_path / "gen"),
+  ):
+    result = CliRunner().invoke(cli._app, args)
+
+  assert result.exit_code == 0, result.output
+  written = list((tmp_path / "gen").iterdir())
+  assert [p.suffix for p in written] == [".jpg"]
+  assert written[0].read_bytes() == raw

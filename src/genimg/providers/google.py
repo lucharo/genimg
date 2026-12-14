@@ -249,13 +249,13 @@ def count_two_step_8k(paths: list[Path]) -> int:
   return sum(1 for p in paths if needs_two_step_8k_one(p))
 
 
-def _write_inline_part(part: Any, target: Path) -> Path:
+def _write_inline_part(part: Any, target: Path, keep_format: bool = False) -> Path:
   """Save one Gemini inline_data part in the format `target`'s suffix names (SVG XML as is)."""
   raw = getattr(part.inline_data, "data", None)
   if isinstance(raw, (bytes, bytearray)):
     # Not part.as_image().save(): google-genai writes the bytes verbatim, so a JPEG
     # answer landed in a .png path unconverted (#144).
-    return write_image(bytes(raw), target)
+    return write_image(bytes(raw), target, keep_format)
   target.parent.mkdir(parents=True, exist_ok=True)
   part.as_image().save(target)
   return target
@@ -423,7 +423,7 @@ class GeminiImageGen(IImageGen):
           step_parts[j] = types.Part.from_bytes(data=bytes(raw), mime_type=mime)
 
     final_media = call_parts(step_parts, req)
-    saved = [_write_inline_part(final_media[j], final_outs[j]) for j in range(len(inputs))]
+    saved = [_write_inline_part(final_media[j], final_outs[j], req.keep_model_format) for j in range(len(inputs))]
     return saved, usages
 
   def _generate_single_image(
@@ -473,7 +473,7 @@ class GeminiImageGen(IImageGen):
       return saved, usage, text
 
     if len(media_parts) == 1:
-      return _write_inline_part(media_parts[0], self.safe_output_path(req, i)), usage, text
+      return _write_inline_part(media_parts[0], self.safe_output_path(req, i), req.keep_model_format), usage, text
 
     # Multi-layer output (e.g. background + transparent foreground layers in one call).
     paths: list[Path] = []
@@ -512,7 +512,7 @@ class GeminiImageGen(IImageGen):
     outs = self.safe_numbered_paths(req)
     paths: list[Path] = []
     for part, _ in kept:
-      paths.append(_write_inline_part(part, outs[len(paths)]))
+      paths.append(_write_inline_part(part, outs[len(paths)], req.keep_model_format))
     for text in texts:
       _print_answer(text)
     if len(paths) < req.n:

@@ -60,6 +60,9 @@ class GenerateRequest(BaseModel):
   # --thoughts (Gemini only): ask the model for summaries of its reasoning, returned as
   # text parts marked as thoughts and kept apart from its answer text.
   include_thoughts: bool = False
+  # No -o given: the output suffix is only genimg's default, so an image the model sent in
+  # another format keeps its own bytes and suffix (a gdm:nb3 JPEG stays .jpg, credentials intact).
+  keep_model_format: bool = False
 
   @field_validator("resolution")
   @classmethod
@@ -155,17 +158,19 @@ def avoid_input_collision(candidate: Path, reserved: set[Path]) -> Path:
 
 # Output suffix -> the format written there. Other suffixes (.svg) get the bytes as they came.
 _SUFFIX_FORMAT = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
+_FORMAT_SUFFIX = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
 # Pillow's docs advise against JPEG quality above 95: larger files, no visible gain.
 _JPEG_QUALITY = 95
 
 
-def write_image(raw: bytes, target: Path) -> Path:
-  """Write a provider's image bytes to `target` in the format its suffix names.
+def write_image(raw: bytes, target: Path, keep_format: bool = False) -> Path:
+  """Write a provider's image bytes to `target` in the format its suffix names; return the path.
 
   Bytes already in that format are written untouched, keeping RGBA alpha and C2PA chunks.
   Other raster bytes are re-encoded with Pillow, so a JPEG answer saved to a .png path is a
-  real PNG (#144). Alpha is flattened onto white for JPEG, which has none. Bytes Pillow cannot
-  read (SVG XML) are written as they came."""
+  real PNG (#144). Transparency is flattened onto white for JPEG, which has none. Bytes Pillow cannot
+  read (SVG XML) are written as they came. With `keep_format`, mismatched bytes are written
+  untouched under their own suffix instead (`x.png` becomes `x.jpg`)."""
   target.parent.mkdir(parents=True, exist_ok=True)
   fmt = _SUFFIX_FORMAT.get(target.suffix.lower())
   try:
@@ -176,14 +181,18 @@ def write_image(raw: bytes, target: Path) -> Path:
     target.write_bytes(raw)
     return target
   with img:
+    if keep_format and img.format != fmt and img.format in _FORMAT_SUFFIX:
+      target, fmt = target.with_suffix(_FORMAT_SUFFIX[img.format]), img.format
     if img.format == fmt:
       target.write_bytes(raw)
       return target
     if fmt != "JPEG":
-      img.save(target, format=fmt)
+      # A JPEG decodes as L, RGB or CMYK, and PNG cannot hold CMYK.
+      (img.convert("RGB") if img.mode == "CMYK" else img).save(target, format=fmt)
       return target
     out = img
-    if img.mode not in ("RGB", "L"):
+    # Alpha, palette or tRNS-keyed transparency: JPEG has none, so composite onto white.
+    if img.mode not in ("RGB", "L") or "transparency" in img.info:
       rgba = img.convert("RGBA")
       out = Image.new("RGB", rgba.size, "white")
       out.paste(rgba, mask=rgba.getchannel("A"))
