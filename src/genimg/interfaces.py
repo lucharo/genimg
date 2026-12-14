@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import ClassVar, Literal, get_args
 
-from PIL import Image
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field, field_validator
 
 Resolution = Literal["512", "1K", "2K", "4K", "8K"]
@@ -188,23 +188,28 @@ def write_image(raw: bytes, target: Path, req: GenerateRequest | None = None) ->
     if img.format == fmt:
       target.write_bytes(raw)
       return target
-    if fmt != "JPEG":
-      # PNG cannot hold CMYK (a JPEG decodes as L, RGB or CMYK), and the WebP writer drops a
-      # tRNS colour key, so both become plain RGB or RGBA first.
-      if "transparency" in img.info:
-        img = img.convert("RGBA")
-      elif img.mode == "CMYK":
-        img = img.convert("RGB")
-      img.save(target, format=fmt)
-      return target
-    out = img
-    # Alpha, palette or tRNS-keyed transparency: JPEG has none, so composite onto white.
-    if img.mode not in ("RGB", "L") or "transparency" in img.info:
-      rgba = img.convert("RGBA")
-      out = Image.new("RGB", rgba.size, "white")
-      out.paste(rgba, mask=rgba.getchannel("A"))
-    out.save(target, format=fmt, quality=_JPEG_QUALITY)
+    _encode(img, target, fmt)
   return target
+
+
+def _encode(img: Image.Image, target: Path, fmt: str) -> None:
+  """Re-encode a decoded image as `fmt` so it still looks the same."""
+  # The encoders write no EXIF unless asked, so turn the pixels the way the tag says.
+  img = ImageOps.exif_transpose(img)
+  # A CMYK profile does not describe the RGB pixels it is converted to.
+  icc = img.info.get("icc_profile") if img.mode != "CMYK" else None
+  if fmt == "JPEG" and (img.mode not in ("RGB", "L") or "transparency" in img.info):
+    # Alpha, palette or tRNS-keyed transparency: JPEG has none, so composite onto white.
+    rgba = img.convert("RGBA")
+    img = Image.new("RGB", rgba.size, "white")
+    img.paste(rgba, mask=rgba.getchannel("A"))
+  elif "transparency" in img.info:
+    img = img.convert("RGBA")  # the WebP writer drops a tRNS colour key
+  elif img.mode == "CMYK":
+    img = img.convert("RGB")  # PNG cannot hold CMYK, which a JPEG may decode as
+  # Always pass icc_profile: the PNG writer otherwise reads it from img.info, CMYK one included.
+  options: dict[str, object] = {"quality": _JPEG_QUALITY} if fmt == "JPEG" else {}
+  img.save(target, format=fmt, icc_profile=icc, **options)
 
 
 class ProbeResult(BaseModel):

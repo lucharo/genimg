@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from google.genai import types
-from PIL import Image
+from PIL import Image, ImageCms
 from typer.testing import CliRunner
 
 from genimg import cli, metadata
@@ -48,11 +48,14 @@ def test_transparent_png_saved_to_jpeg_path_is_flattened_onto_white(tmp_path, su
     assert img.getpixel((0, 0)) == (255, 255, 255)
 
 
-def test_cmyk_jpeg_saved_to_png_path_becomes_an_rgb_png(tmp_path):
-  out = write_image(_encoded("JPEG", "CMYK", (0, 255, 255, 0)), tmp_path / "out.png")
+def test_cmyk_jpeg_saved_to_png_path_becomes_an_rgb_png_without_its_cmyk_profile(tmp_path):
+  buf = io.BytesIO()
+  Image.new("CMYK", (12, 8), (0, 255, 255, 0)).save(buf, format="JPEG", icc_profile=b"a CMYK profile")
+
+  out = write_image(buf.getvalue(), tmp_path / "out.png")
 
   with Image.open(out) as img:
-    assert (img.format, img.mode) == ("PNG", "RGB")
+    assert (img.format, img.mode, img.info.get("icc_profile")) == ("PNG", "RGB", None)
 
 
 def test_colour_keyed_png_saved_to_jpeg_path_is_flattened_onto_white(tmp_path):
@@ -74,6 +77,29 @@ def test_colour_keyed_png_saved_to_webp_path_keeps_its_transparency(tmp_path):
 
   with Image.open(out) as img:
     assert (img.format, img.convert("RGBA").getpixel((0, 0))[3]) == ("WEBP", 0)
+
+
+def test_exif_rotated_jpeg_saved_to_webp_path_is_turned_upright(tmp_path):
+  exif = Image.Exif()
+  exif[0x0112] = 6  # Orientation: rotate 90 degrees clockwise to display
+  buf = io.BytesIO()
+  Image.new("RGB", (12, 8), (200, 40, 40)).save(buf, format="JPEG", exif=exif)
+
+  out = write_image(buf.getvalue(), tmp_path / "out.webp")
+
+  assert _format_and_size(out) == ("WEBP", (8, 12))
+
+
+@pytest.mark.parametrize("name", ["out.jpg", "out.webp"])
+def test_converted_image_keeps_its_colour_profile(tmp_path, name):
+  profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+  buf = io.BytesIO()
+  Image.new("RGBA", (12, 8), (200, 40, 40, 255)).save(buf, format="PNG", icc_profile=profile)
+
+  out = write_image(buf.getvalue(), tmp_path / name)
+
+  with Image.open(out) as img:
+    assert img.info.get("icc_profile") == profile
 
 
 @pytest.mark.parametrize("raw,name", [
