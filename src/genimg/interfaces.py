@@ -189,8 +189,13 @@ def write_image(raw: bytes, target: Path, req: GenerateRequest | None = None) ->
       target.write_bytes(raw)
       return target
     if fmt != "JPEG":
-      # A JPEG decodes as L, RGB or CMYK, and PNG cannot hold CMYK.
-      (img.convert("RGB") if img.mode == "CMYK" else img).save(target, format=fmt)
+      # PNG cannot hold CMYK (a JPEG decodes as L, RGB or CMYK), and the WebP writer drops a
+      # tRNS colour key, so both become plain RGB or RGBA first.
+      if "transparency" in img.info:
+        img = img.convert("RGBA")
+      elif img.mode == "CMYK":
+        img = img.convert("RGB")
+      img.save(target, format=fmt)
       return target
     out = img
     # Alpha, palette or tRNS-keyed transparency: JPEG has none, so composite onto white.

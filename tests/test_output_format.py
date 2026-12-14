@@ -66,6 +66,16 @@ def test_colour_keyed_png_saved_to_jpeg_path_is_flattened_onto_white(tmp_path):
     assert img.getpixel((0, 0)) == (255, 255, 255)
 
 
+def test_colour_keyed_png_saved_to_webp_path_keeps_its_transparency(tmp_path):
+  buf = io.BytesIO()
+  Image.new("RGB", (12, 8), (0, 0, 0)).save(buf, format="PNG", transparency=(0, 0, 0))
+
+  out = write_image(buf.getvalue(), tmp_path / "out.webp")
+
+  with Image.open(out) as img:
+    assert (img.format, img.convert("RGBA").getpixel((0, 0))[3]) == ("WEBP", 0)
+
+
 @pytest.mark.parametrize("raw,name", [
   (_encoded("PNG", "RGBA", (10, 20, 30, 128)), "out.png"),
   (_encoded("JPEG"), "out.jpg"),
@@ -105,6 +115,22 @@ def test_kept_format_never_overwrites_an_input_with_the_new_suffix(tmp_path):
 def _gemini_client(raw: bytes, mime: str) -> SimpleNamespace:
   part = types.Part.from_bytes(data=raw, mime_type=mime)
   return SimpleNamespace(models=SimpleNamespace(generate_content=lambda **_: SimpleNamespace(parts=[part])))
+
+
+@pytest.mark.parametrize("output,keep,expected", [
+  ("desk.webp", False, [("desk_layer0.webp", "WEBP"), ("desk_layer1.webp", "WEBP")]),  # -o suffix wins
+  ("desk.png", True, [("desk_layer0.jpg", "JPEG"), ("desk_layer1.jpg", "JPEG")]),     # no -o: as sent
+])
+def test_gemini_layers_follow_the_same_format_rule_as_one_image(tmp_path, output, keep, expected):
+  parts = [types.Part.from_bytes(data=_encoded("JPEG"), mime_type="image/jpeg") for _ in range(2)]
+  client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **_: SimpleNamespace(parts=parts)))
+  req = GenerateRequest(prompt="x", output=tmp_path / output, model="gemini-nano-banana-3", n=1,
+                        keep_model_format=keep)
+
+  with patch.object(google, "get_client", return_value=client):
+    saved, _, _ = google.GeminiImageGen()._generate_single_image(req, 0)
+
+  assert [(p.name, _format_and_size(p)[0]) for p in saved] == expected
 
 
 def test_gemini_jpeg_answer_for_png_output_is_saved_as_png(tmp_path):

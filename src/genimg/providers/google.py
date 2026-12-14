@@ -478,10 +478,11 @@ class GeminiImageGen(IImageGen):
     # Multi-layer output (e.g. background + transparent foreground layers in one call).
     paths: list[Path] = []
     for j, part in enumerate(media_parts):
+      # Raster layers take the requested suffix like a single image; with no -o they keep the model's format.
       mime = (part.inline_data.mime_type or "").lower()
-      ext = _MIME_EXT.get(mime, out.suffix or ".png")
+      ext = ".svg" if mime == "image/svg+xml" else out.suffix or ".png"
       layer_path = avoid_input_collision(out.with_name(f"{out.stem}_layer{j}{ext}"), reserved)
-      paths.append(_write_inline_part(part, layer_path))
+      paths.append(_write_inline_part(part, layer_path, req))
     return paths, usage, text
 
   def _generate_batch(self, req: GenerateRequest) -> tuple[list[Path], Usage | None, list[ModelText | None]]:
