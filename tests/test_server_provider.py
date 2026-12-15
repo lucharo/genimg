@@ -26,9 +26,9 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-import httpx
 import pytest
 from PIL import Image
+from sdk_http import httpx
 from typer.testing import CliRunner
 
 from genimg import cli, config, discovery, history, metadata, registry, setup

@@ -232,7 +232,8 @@ class ServerImageGen(IImageGen):
     except APIStatusError as e:
       raise RuntimeError(f"Self-hosted server error {e.status_code}: {api_error_detail(e)}") from e
     except APITimeoutError as e:
-      if isinstance(e.__cause__, httpx.ConnectTimeout):
+      # By name: openai 3 raises httpx2's ConnectTimeout, openai 1 and 2 raise httpx's.
+      if type(e.__cause__).__name__ == "ConnectTimeout":
         where = f" ({endpoint})" if endpoint else ""
         raise RuntimeError(f"Could not reach self-hosted server{where}: connection timed out.") from e
       raise RuntimeError(

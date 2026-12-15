@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import httpx
+from sdk_http import httpx
 
 from genimg.auth import openai as ao
 from genimg.auth import resolve
