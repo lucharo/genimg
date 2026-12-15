@@ -13,7 +13,7 @@ import os
 from typing import Any
 
 import httpx
-from openai import AzureOpenAI, OpenAI
+from openai import AzureOpenAI, OpenAI, Timeout
 
 from .base import AuthInfo, AuthProfile, SecretSpec, SettingSpec
 
@@ -24,10 +24,11 @@ DIRECT_BASE_URL = "https://api.openai.com/v1"
 # 30 minutes. 300 s matches the Codex provider's TIMEOUT_SECONDS; a high-quality image takes 30 to
 # 90 s. Connecting keeps the SDK's own 5 s. One retry, because a stalled request is usually dead and
 # the next attempt often finishes in seconds, while each attempt may be billed.
+# The SDK's own Timeout, because openai 3 is built on httpx2 and refuses an httpx.Timeout.
 REQUEST_TIMEOUT_SECONDS = 300.0
 CONNECT_TIMEOUT_SECONDS = 5.0
 MAX_RETRIES = 1
-REQUEST_TIMEOUT = httpx.Timeout(REQUEST_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)
+REQUEST_TIMEOUT = Timeout(REQUEST_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)
 
 
 def _env_azure_endpoint() -> str | None:

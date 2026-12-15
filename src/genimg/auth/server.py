@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
-from openai import OpenAI
+from openai import DefaultHttpxClient, OpenAI, Timeout
 
 from .base import AuthInfo, AuthProfile, SettingSpec, _mask
 
@@ -67,6 +67,10 @@ def _parse_timeout(raw: Any, source: str) -> float:
   if not math.isfinite(value) or value <= 0:
     raise RuntimeError(f"{source}: `{SETTING_TIMEOUT}` must be a positive number, got {raw!r}.")
   return value
+
+
+def _drop_authorization(request: Any) -> None:
+  request.headers.pop("Authorization", None)
 
 
 class ServerAuth(AuthProfile):
@@ -128,12 +132,14 @@ class ServerAuth(AuthProfile):
           f"{self.source}: `{SETTING_KEY_ENV}` is set to {key_var!r}, but {key_var} is not in env."
         )
     else:
-      # Empty string stops the OpenAI SDK from reading OPENAI_API_KEY and makes auth_headers()
-      # return {}, so no Authorization header is sent on the wire.
-      api_key = ""
+      # openai 3 refuses to build a client without a key, so it gets a placeholder (which also stops
+      # it reading OPENAI_API_KEY), and the Authorization header is dropped before the request goes out.
+      api_key = "no-key"
+      http_client = http_client or DefaultHttpxClient()
+      http_client.event_hooks["request"].append(_drop_authorization)
 
     timeout_val = self.timeout_seconds() if timeout_seconds is None else _parse_timeout(timeout_seconds, self.source)
-    timeout = httpx.Timeout(timeout_val, connect=min(CONNECT_TIMEOUT_SECONDS, timeout_val))
+    timeout = Timeout(timeout_val, connect=min(CONNECT_TIMEOUT_SECONDS, timeout_val))
     client = OpenAI(
       api_key=api_key,
       base_url=url,

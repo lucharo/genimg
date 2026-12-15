@@ -47,6 +47,10 @@ jobs:
       - run: uv sync
       - name: Run tests
         run: uv run pytest -q
+      # The lock holds one openai release, but a fresh install takes the newest (#146).
+      - name: Run the OpenAI client tests on the newest openai
+        if: matrix.python-version == '3.14'
+        run: uv run --with 'openai>=3' pytest -q tests/test_openai_timeout.py tests/test_server_provider.py
 
   browser:
     # Draw Studio layout in a real headless Chromium. The matrix above skips these tests
