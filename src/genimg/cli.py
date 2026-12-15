@@ -232,7 +232,8 @@ def _run(
     help="Output aspect ratio. Options depend on the model: `genimg models --json` lists each "
          "model's aspect_ratios and sizes.")] = None,
   output: Annotated[Path | None, typer.Option("-o", "--output", rich_help_panel=_PANEL_OUTPUT,
-    help="Output PNG path. Default: ~/.genimg/generations/<id>.png")] = None,
+    help="Output path; its suffix sets the format (.png, .jpg, .webp). Default: ~/.genimg/generations/<id>.png, "
+         "or <id>.jpg when the model sends a JPEG.")] = None,
   grid: Annotated[bool, typer.Option("-g", "--grid", rich_help_panel=_PANEL_OUTPUT,
     help="When n>=2, also write HTML grid to ~/.genimg/grids/<id>.html.")] = False,
   open_after: Annotated[bool, typer.Option("--open", rich_help_panel=_PANEL_OUTPUT,
@@ -509,7 +510,7 @@ def _run(
     resolution=resolution, aspect_ratio=aspect_ratio, quality=quality,
     thinking_level=thinking_level,
     region=region, project=project, prompt_variants=variants,
-    mode=mode, diverse=diverse, include_thoughts=thoughts,
+    mode=mode, diverse=diverse, include_thoughts=thoughts, keep_model_format=output is None,
   )
   try:
     # Path helpers only plan; the folder is made here, once the run is real (a dry run writes nothing).
@@ -1103,7 +1104,8 @@ def upscale_cmd(
   resolution: Annotated[str, typer.Option("-r", "--resolution",
     help="Target resolution tier: 2K (default) | 4K | 8K (sub-2K inputs auto-run 2K → 8K).")] = "2K",
   output: Annotated[Path | None, typer.Option("-o", "--output",
-    help="Output PNG path (multiple inputs write stem_1.png … stem_n.png). Default: ~/.genimg/generations/<id>.png")] = None,
+    help="Output path; its suffix sets the format (multiple inputs write stem_1.png … stem_n.png). "
+         "Default: ~/.genimg/generations/<id>.png, or <id>.jpg when the model sends a JPEG.")] = None,
   transparent: Annotated[bool, typer.Option("--transparent",
     help="Preserve/produce a transparent RGBA PNG background (background=TRANSPARENT).")] = False,
   model: Annotated[str | None, typer.Option("-m", "--model",
@@ -1218,6 +1220,7 @@ def upscale_cmd(
     prompt="", output=out_path, model=chosen,
     input=paths[0], refs=paths[1:], resolution=resolution,
     transparent=transparent, task="upscale", region=region, project=project,
+    keep_model_format=output is None,
   )
   try:
     with Progress(

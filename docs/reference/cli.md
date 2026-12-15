@@ -28,7 +28,7 @@ genimg "PROMPT" [REF_PATHS...] [OPTIONS]
 | `--mode` | | `parallel` \| `batch` | `batch` sends one n-image request. Gemini only. |
 | `--aspect-ratio` | `-a` | `1:1 16:9 9:16 4:3 3:4 …` | Depends on the model; see [Models](models.md). |
 | `--resolution` | `-r` | `512 1K 2K 4K 8K` or `WxH` | Depends on the model; `gdm:nb3` accepts custom `WxH` (`262,144–4,250,000` total px, sides ≥ 64 px, aspect 1:8–8:1, e.g. `1440x900`); `server:<name>` accepts `512 1K 2K 4K` or custom `WxH` in multiples of 16 (256–8192 px, area ≤ 4096×4096). |
-| `--output` | `-o` | path | Default `~/.genimg/generations/<id>.png`, with `_1` to `_n` for several takes. |
+| `--output` | `-o` | path | Its suffix sets the format (`.png`, `.jpg`, `.webp`). Default `~/.genimg/generations/<id>.png`, or `.jpg` when the model sends a JPEG, with `_1` to `_n` for several takes. |
 | `--grid` | `-g` | | With 2 or more takes, also writes an HTML grid. |
 | `--open` | | | Opens the grid, or the image, in the browser. |
 | `--dry-run` | | | Prints model, size, cost and output path. No API call. Exits `1` when auth is not ready. |

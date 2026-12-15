@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -21,7 +20,7 @@ from PIL import Image
 
 from ..auth import codex as auth_codex
 from ..auth.base import AuthProfile
-from ..interfaces import GenerateRequest, IImageGen, ProbeResult
+from ..interfaces import GenerateRequest, IImageGen, ProbeResult, write_image
 from .base import Capabilities, Provider
 
 TIMEOUT_SECONDS = 300
@@ -187,10 +186,7 @@ class CodexImageGen(IImageGen):
         img.load()
     except (OSError, ValueError, SyntaxError) as e:
       raise RuntimeError("Codex produced an invalid PNG; output was not saved.") from e
-    out = self.safe_output_path(req, i)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, out)
-    return out
+    return write_image(source.read_bytes(), self.safe_output_path(req, i))
 
 
 _PROMPT_ASPECTS = frozenset({"1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"})

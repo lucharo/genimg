@@ -126,6 +126,10 @@ class StandInSDServer:
         for idx in range(count):
           color = _VARIANT_COLORS[idx % len(_VARIANT_COLORS)]
           raw = _make_png_bytes(color, compress_level=outer.compress_level)
+          if outer.response_mode == "jpeg_b64":
+            buf = io.BytesIO()
+            Image.new("RGB", (32, 32), color).save(buf, format="JPEG")
+            raw = buf.getvalue()
           items.append({"b64_json": base64.b64encode(raw).decode("ascii")})
         return items
 
@@ -334,6 +338,28 @@ def test_generation_end_to_end_against_stand_in_server(isolated_genimg, monkeypa
     "cost_usd_billed": None,
     "usage": [None],
   }
+
+
+def test_server_png_answer_for_jpg_output_is_saved_as_jpeg(isolated_genimg):
+  with StandInSDServer() as srv:
+    _write_server_profile(srv.base_url)
+    out = isolated_genimg / "fox.jpg"
+    result = CliRunner().invoke(cli._app, ["a fox", "-m", "server:sd-cpp-local", "-o", str(out)])
+
+  assert result.exit_code == 0, result.output
+  with Image.open(out) as img:
+    assert img.format == "JPEG"
+
+
+@pytest.mark.parametrize("n", ["1", "2"])  # one request per take, or one n=2 request
+def test_server_jpeg_answer_with_no_output_given_stays_jpeg(isolated_genimg, n):
+  with StandInSDServer(response_mode="jpeg_b64") as srv:
+    _write_server_profile(srv.base_url)
+    result = CliRunner().invoke(cli._app, ["a fox", "-m", "server:sd-cpp-local", "-n", n])
+
+  assert result.exit_code == 0, result.output
+  written = sorted((isolated_genimg / "generations").glob("*"))
+  assert [p.suffix for p in written] == [".jpg"] * int(n)
 
 
 def test_edit_with_input_and_reference_sends_all_images(isolated_genimg):

@@ -36,7 +36,7 @@ from ..auth.server import (
   ServerAuth,
   get_client,
 )
-from ..interfaces import GenerateRequest, IImageGen, ProbeResult, Usage
+from ..interfaces import GenerateRequest, IImageGen, ProbeResult, Usage, write_image
 from .base import ALL_ASPECTS, Capabilities, Provider, parse_custom_size
 from .openai import api_error_detail, usage_from
 
@@ -276,7 +276,7 @@ class ServerImageGen(IImageGen):
       raise RuntimeError(f"Self-hosted server returned an empty image body from {img_url}.")
     return resp.content
 
-  def _write_response_item(self, item: Any, out: Path) -> Path:
+  def _write_response_item(self, item: Any, out: Path, req: GenerateRequest) -> Path:
     b64 = getattr(item, "b64_json", None) if item is not None else None
     img_url = getattr(item, "url", None) if item is not None else None
     if b64:
@@ -286,9 +286,7 @@ class ServerImageGen(IImageGen):
       raw = self._fetch_image_url(img_url.strip(), profile if isinstance(profile, ServerAuth) else None)
     else:
       raise RuntimeError("Self-hosted server returned no image data (missing b64_json and url).")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(raw)
-    return out
+    return write_image(raw, out, req)
 
   def generate(self, req: GenerateRequest):
     if req.mode == "batch":
@@ -309,7 +307,7 @@ class ServerImageGen(IImageGen):
       first_exc: Exception | None = None
       for i, item in enumerate(data[:req.n]):
         try:
-          written.append(self._write_response_item(item, planned[i]))
+          written.append(self._write_response_item(item, planned[i], req))
           indices.append(i)
         except Exception as e:  # noqa: BLE001 — keep surviving images on partial failure
           if first_exc is None:
@@ -331,7 +329,7 @@ class ServerImageGen(IImageGen):
     resp = self._request(req, n=1)
     data = getattr(resp, "data", None) or []
     item = data[0] if data else None
-    return self._write_response_item(item, out), usage_from(resp)
+    return self._write_response_item(item, out, req), usage_from(resp)
 
   def probe(self, model: str, region: str | None = None) -> ProbeResult:
     endpoint: str | None = None

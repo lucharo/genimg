@@ -35,7 +35,7 @@ description: Generate and edit raster images with the genimg CLI (OpenAI GPT Ima
 | Flag | Short | Values | Constraints |
 | --- | --- | --- | --- |
 | `--model` | `-m` | alias or canonical id (`gdm:nb2`, `oai:gi2`, `codex:image`, `gpt-image-2`) | required unless a default is saved |
-| `--output` | `-o` | PNG path | `n>1` writes `stem_1.png … stem_n.png`; default `~/.genimg/generations/<id>.png` |
+| `--output` | `-o` | image path | suffix sets the format (`.png`, `.jpg`, `.webp`); `n>1` writes `stem_1.png … stem_n.png`; default `~/.genimg/generations/<id>.png`, or `.jpg` when the model sends a JPEG |
 | `--num` | `-n` | 1–10 | runs in parallel; pair with `-d`/`--deltas` for real variety |
 | `--diverse` | `-d` | flag | needs `-n >= 2`; curated deltas for #2..#n (#1 = base prompt) |
 | `--deltas` | | `"a, b, c"` or `@file` | your own deltas for #2..#n, implies `-d`; parallel mode only |

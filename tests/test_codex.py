@@ -133,6 +133,15 @@ def test_cli_subscription_generation_and_edit(fake_codex, tmp_path, edit):
   assert snapshot() == before
 
 
+def test_codex_png_saved_to_jpg_output_is_a_jpeg(fake_codex, tmp_path):
+  out = tmp_path / "out.jpg"
+  result = CliRunner().invoke(cli._app, ["a circle", "-m", "codex:image", "-o", str(out)])
+
+  assert result.exit_code == 0, result.output
+  with Image.open(out) as im:
+    assert (im.format, im.size) == ("JPEG", (24, 16))
+
+
 def _clock_starts_when(ready: Path, monkeypatch) -> None:
   """Start Codex's time limit once the fake has made `ready`, not when it was spawned.
 

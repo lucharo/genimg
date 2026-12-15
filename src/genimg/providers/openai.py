@@ -24,7 +24,7 @@ from openai import (
 from ..auth import openai as auth_openai
 from ..auth.base import AuthProfile
 from ..auth.openai import get_client
-from ..interfaces import GenerateRequest, IImageGen, ProbeResult, Usage
+from ..interfaces import GenerateRequest, IImageGen, ProbeResult, Usage, write_image
 from .base import Capabilities, Provider, usd_for_usage
 from .listing import error_results, listed_model_ids, results_from_model_ids
 
@@ -339,9 +339,7 @@ class OpenAIImageGen(IImageGen):
   def _generate_single_image(self, req: GenerateRequest, i: int) -> tuple[Path, Usage | None]:
     out = self.safe_output_path(req, i)
     resp = self._request(req)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(base64.b64decode(resp.data[0].b64_json))
-    return out, usage_from(resp)
+    return write_image(base64.b64decode(resp.data[0].b64_json), out, req), usage_from(resp)
 
   def probe(self, model: str, region: str | None = None) -> ProbeResult:
     try:

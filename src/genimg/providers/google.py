@@ -25,6 +25,7 @@ from ..interfaces import (
   Usage,
   avoid_input_collision,
   input_paths_set,
+  write_image,
 )
 from .base import ALL_ASPECTS, Capabilities, Provider, parse_custom_size, usd_for_usage
 from .listing import error_results, listed_model_ids, results_from_model_ids
@@ -248,20 +249,14 @@ def count_two_step_8k(paths: list[Path]) -> int:
   return sum(1 for p in paths if needs_two_step_8k_one(p))
 
 
-def _write_inline_part(part: Any, target: Path) -> Path:
-  """Save one Gemini inline_data part cleanly, preserving SVG XML and lossless RGBA PNG bytes."""
+def _write_inline_part(part: Any, target: Path, req: GenerateRequest | None = None) -> Path:
+  """Save one Gemini inline_data part in the format `target`'s suffix names (SVG XML as is)."""
+  raw = getattr(part.inline_data, "data", None)
+  if isinstance(raw, (bytes, bytearray)):
+    # Not part.as_image().save(): google-genai writes the bytes verbatim, so a JPEG
+    # answer landed in a .png path unconverted (#144).
+    return write_image(bytes(raw), target, req)
   target.parent.mkdir(parents=True, exist_ok=True)
-  inline = part.inline_data
-  mime = (getattr(inline, "mime_type", None) or "").lower()
-  raw = getattr(inline, "data", None)
-  if mime == "image/svg+xml" and isinstance(raw, (bytes, bytearray)):
-    target.write_bytes(bytes(raw))
-    return target
-  expected_ext = _MIME_EXT.get(mime)
-  if isinstance(raw, (bytes, bytearray)) and expected_ext and target.suffix.lower() == expected_ext:
-    # Writing raw PNG/JPEG/WebP bytes keeps RGBA alpha and C2PA chunks untouched.
-    target.write_bytes(bytes(raw))
-    return target
   part.as_image().save(target)
   return target
 
@@ -428,7 +423,7 @@ class GeminiImageGen(IImageGen):
           step_parts[j] = types.Part.from_bytes(data=bytes(raw), mime_type=mime)
 
     final_media = call_parts(step_parts, req)
-    saved = [_write_inline_part(final_media[j], final_outs[j]) for j in range(len(inputs))]
+    saved = [_write_inline_part(final_media[j], final_outs[j], req) for j in range(len(inputs))]
     return saved, usages
 
   def _generate_single_image(
@@ -478,15 +473,16 @@ class GeminiImageGen(IImageGen):
       return saved, usage, text
 
     if len(media_parts) == 1:
-      return _write_inline_part(media_parts[0], self.safe_output_path(req, i)), usage, text
+      return _write_inline_part(media_parts[0], self.safe_output_path(req, i), req), usage, text
 
     # Multi-layer output (e.g. background + transparent foreground layers in one call).
     paths: list[Path] = []
     for j, part in enumerate(media_parts):
+      # Raster layers take the requested suffix like a single image; with no -o they keep the model's format.
       mime = (part.inline_data.mime_type or "").lower()
-      ext = _MIME_EXT.get(mime, out.suffix or ".png")
+      ext = ".svg" if mime == "image/svg+xml" else out.suffix or ".png"
       layer_path = avoid_input_collision(out.with_name(f"{out.stem}_layer{j}{ext}"), reserved)
-      paths.append(_write_inline_part(part, layer_path))
+      paths.append(_write_inline_part(part, layer_path, req))
     return paths, usage, text
 
   def _generate_batch(self, req: GenerateRequest) -> tuple[list[Path], Usage | None, list[ModelText | None]]:
@@ -517,7 +513,7 @@ class GeminiImageGen(IImageGen):
     outs = self.safe_numbered_paths(req)
     paths: list[Path] = []
     for part, _ in kept:
-      paths.append(_write_inline_part(part, outs[len(paths)]))
+      paths.append(_write_inline_part(part, outs[len(paths)], req))
     for text in texts:
       _print_answer(text)
     if len(paths) < req.n:
