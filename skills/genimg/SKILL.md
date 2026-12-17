@@ -11,8 +11,24 @@ description: Generate and edit raster images with the genimg CLI (OpenAI GPT Ima
 
 1. Load the `genimg-preferences` skill if it exists. Its taste overrides this skill's defaults; the current request overrides both. When the user states a lasting preference for all their images, record it as [references/preferences.md](references/preferences.md) describes.
 2. Pass `-m` on every call. genimg has no built-in model; `genimg models get-default` shows one the user saved.
-3. If a provider is not authenticated, `genimg auth --modes` names the env vars each auth mode reads. The user puts the key in the environment; never take it in chat or pass it as an argument. Then run `genimg setup` yourself: without a terminal it never prompts, saves each provider whose key validates, and exits 1 if none does. `genimg auth --check` runs a tiny live generation on the Google and OpenAI providers' fixed canary models (Codex: login only), which proves the provider, not the model you pick; adding `--json` skips that probe.
-4. Preflight any call with `-n > 1`, `-q high` or `-r 4K` with `--dry-run`: it prints model, resolved size, cost and planned paths without calling the API, and exits 1 with an `auth ✗` line when the run would fail on auth.
+3. If `genimg` is not installed, run `uv tool install genimg`. If `uv` is missing too, install it first as https://docs.astral.sh/uv/ describes.
+4. If no provider is authenticated, follow *First-time setup* below. `genimg auth --modes` names the env vars each auth mode reads. The user puts the key in the environment; never take it in chat or pass it as an argument. Then run `genimg setup` yourself: without a terminal it never prompts, saves each provider whose key validates, and exits 1 if none does. `genimg auth --check` runs a tiny live generation on the Google and OpenAI providers' fixed canary models (Codex: login only), which proves the provider, not the model you pick; adding `--json` skips that probe.
+5. Preflight any call with `-n > 1`, `-q high` or `-r 4K` with `--dry-run`: it prints model, resolved size, cost and planned paths without calling the API, and exits 1 with an `auth ✗` line when the run would fail on auth.
+
+## First-time setup
+
+Ask which account the user has, and set up that one route:
+
+| The user has | What they do |
+| --- | --- |
+| A Google account (Google AI Studio) | Create a key at https://aistudio.google.com/apikey (`GEMINI_API_KEY`) and click **Set up billing** for its project on that page. The API's free tier has no image output |
+| An OpenAI API account | Create a key at https://platform.openai.com/api-keys (`OPENAI_API_KEY`) |
+| A ChatGPT subscription | Install the Codex CLI and run `codex login`; no key |
+| Google Cloud or Azure | See `genimg auth --modes` |
+
+1. For a key, ask the user to run `genimg setup` in their own terminal. It opens the key page, takes the key as a hidden paste, checks it and offers to save it to their shell profile.
+2. Your shell may have started before the key was saved. If `genimg auth` still shows the provider as not ready, ask the user to restart you from a new terminal.
+3. Make one cheap image to prove it end to end (`-m gdm:nb2-lite` on Google). `genimg setup` checks the key, not billing, so a Google key can pass it and still fail here. On a quota or billing error, send the user back to **Set up billing**.
 
 ## Choosing a model
 

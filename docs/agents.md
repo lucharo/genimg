@@ -17,8 +17,21 @@ Needs Node.js. The [skills](https://github.com/vercel-labs/skills) CLI asks whic
 skills to install into this project; `--global` installs for your user instead, and
 `npx skills update` refreshes them.
 
+## Let your agent set it up
+
+Paste this to your agent:
+
+```text
+Run `npx skills add lucharo/genimg --skill genimg --global --yes`, then read that skill
+and set genimg up for me with my Google AI Studio account.
+```
+
+The agent installs the CLI and tells you when to create the key. You paste the key into
+`genimg setup` in your own terminal, never into the chat.
+
 ## What the `genimg` skill teaches
 
+- First-time setup: installing the CLI, getting a key, and proving it with one cheap image.
 - Real variation: `--num` with `--diverse` or `--deltas`, and Gemini batch mode.
 - Edit versus reference: `--input` changes an image; images after the prompt steer its style.
 - Model and quality choice by task, with logo, icon and favicon recipes.
