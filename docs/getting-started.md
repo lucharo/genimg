@@ -18,9 +18,13 @@ You need at least one of these.
 | --- | --- | --- |
 | OpenAI via its own API | `direct` | `OPENAI_API_KEY` |
 | OpenAI via Azure OpenAI | `azure` | `AZURE_OPENAI_API_KEY`<br>`AZURE_OPENAI_ENDPOINT` |
-| Google via a Gemini API key | `direct` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
+| Google AI Studio (a Gemini API key) | `direct` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
 | Google via GCP Vertex AI | `vertex` | `GOOGLE_APPLICATION_CREDENTIALS` |
 | Codex with a ChatGPT subscription | `subscription` | the [Codex CLI](guide/codex-subscription.md) and `codex login` |
+
+For Google AI Studio, [create a key](https://aistudio.google.com/apikey), then click **Set up
+billing** for its project: Google's free tier does not include image output through the API.
+`genimg setup` checks the key but not billing, so it can pass and the first image still fail.
 
 For Vertex, point that variable at a service-account JSON, or use
 `gcloud auth application-default login` (the `vertex_adc` mode).
