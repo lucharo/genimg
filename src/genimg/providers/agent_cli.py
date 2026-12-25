@@ -10,6 +10,14 @@ import tempfile
 from ..interfaces import GenerateRequest
 
 
+class RunTimeout(RuntimeError):
+  """The run was stopped at its time limit; `stdout` is what it had printed by then."""
+
+  def __init__(self, message: str, stdout: str):
+    super().__init__(message)
+    self.stdout = stdout
+
+
 def refuse_api_controls(req: GenerateRequest, name: str) -> None:
   """Raise when the request sets something only an API model can honour."""
   controls = ("quality", "resolution", "thinking_level", "region", "project", "mask", "task")
@@ -50,7 +58,12 @@ def run(cmd: list[str], prompt: str, workdir: str, *, env: dict[str, str], timeo
     completed = True
     return proc.returncode, stdout
   except subprocess.TimeoutExpired as e:
-    raise RuntimeError(f"{name} image generation timed out after {timeout}s; no retry was submitted.") from e
+    if capture is not None:
+      capture.seek(0)
+      printed = capture.read()
+    else:
+      printed = (e.output or b"").decode("utf-8", "replace")
+    raise RunTimeout(f"{name} image generation timed out after {timeout}s; no retry was submitted.", printed) from e
   finally:
     if not completed:
       # The group leader may already have exited while a descendant holds stdout.

@@ -55,6 +55,7 @@ import base64,json,os,sys,time,uuid
 from pathlib import Path
 KEYS={_KEYS!r}
 SAYS={{'quota':{_QUOTA!r},'capacity':{_CAPACITY!r},'refused':'I cannot help with that request',
+      'capacity_quota':'Cannot make the fishing quota poster. '+{_CAPACITY!r},
       'missing':'Image saved to /unrelated/stale.jpg'}}
 WHITE,BLACK=(base64.b64decode(x) for x in {[base64.b64encode(_jpeg(c)).decode() for c in ("white", "black")]!r})
 """ + '''
@@ -80,13 +81,16 @@ if mode not in ('badid',):
   (folder/'scratch').mkdir(parents=True)
   (folder/'scratch'/'input.jpg').write_bytes(BLACK)  # not a result: only the top level holds those
   (folder/'notes.md').write_text('not an image')
-if mode in ('ok','late_error','redrawn','stale','corrupt'):
+if mode in ('ok','late_error','late_hang','redrawn','stale','corrupt'):
   p=folder/'kite_1766600000000.jpg'
   p.write_bytes(b'not an image' if mode=='corrupt' else BLACK if mode=='redrawn' else WHITE)
   if mode=='stale':os.utime(p,(1,1))
   if mode=='redrawn':
     os.utime(p,(time.time()-0.5,)*2)
     (folder/'kite_1766600009999.jpg').write_bytes(WHITE)
+if mode=='late_hang':
+  sys.stdout.flush()
+  time.sleep(30)
 print(json.dumps({'event':'result','result':{'conversation_id':conversation,
   'status':'ERROR' if mode=='late_error' else 'SUCCESS','response':SAYS.get(mode,'Done.')}}))
 sys.exit(1 if mode=='late_error' else 0)
@@ -191,10 +195,12 @@ def test_a_prompt_about_quotas_is_not_read_as_a_spent_allowance(fake_agy, tmp_pa
     generate(GenerateRequest(prompt="a poster about fishing quota", model="antigravity:image", output=tmp_path / "o.png"))
 
 
-@pytest.mark.parametrize("mode", ["late_error", "redrawn"])
+@pytest.mark.parametrize("mode", ["late_error", "late_hang", "redrawn"])
 def test_a_finished_image_is_kept(fake_agy, tmp_path, monkeypatch, mode):
-  """It has used allowance, so a later error in the run does not lose it; of two, the last counts."""
+  """It has used allowance, so a later error or hang does not lose it; of two, the last counts."""
   monkeypatch.setenv("FAKE_AGY_MODE", mode)
+  if mode == "late_hang":
+    monkeypatch.setattr(antigravity, "TIMEOUT_SECONDS", 5)  # long enough for a slow process start
   result = generate(_request(tmp_path / "out.jpg"))
   assert result.paths[0].read_bytes() == _jpeg("white")
 
@@ -206,7 +212,7 @@ def test_variants_run_one_at_a_time_with_their_own_prompts(fake_agy, tmp_path):
   assert [c["prompt"].split("Image request:\n")[1] for c in _calls(fake_agy)] == ["a kite", "a red kite"]
 
 
-@pytest.mark.parametrize("mode,runs", [("quota", 1), ("capacity", 3)])
+@pytest.mark.parametrize("mode,runs", [("quota", 1), ("capacity", 3), ("capacity_quota", 3)])
 def test_a_spent_allowance_stops_the_remaining_variants(fake_agy, tmp_path, monkeypatch, mode, runs):
   monkeypatch.setenv("FAKE_AGY_MODE", mode)
   with pytest.raises(RuntimeError):

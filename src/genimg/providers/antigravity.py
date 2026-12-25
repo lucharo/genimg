@@ -37,7 +37,7 @@ class AllowanceSpent(RuntimeError):
 def _failure(events: list[dict]) -> RuntimeError:
   # Classify the final report without printing it. Earlier events repeat the user's prompt.
   text = json.dumps([e.get("result") for e in events if e.get("event") == "result"]).lower()
-  if "quota" in text or "resource_exhausted" in text:
+  if any(s in text for s in ("quota exceeded", "quota will reset", "resource_exhausted", "exhausted your capacity")):
     reset = re.search(r"reset after ((?:\d+[hms])+)", text)
     return AllowanceSpent(
       "Antigravity's image allowance is used up" + (f"; it resets in {reset.group(1)}" if reset else "")
@@ -99,12 +99,16 @@ class AntigravityImageGen(IImageGen):
       cmd = ["agy", "--sandbox", "--mode", "accept-edits", "--disable-slash-commands",
              "--input-format", "stream-json", "--output-format", "stream-json"]
       message = {"event": "user", "message": {"content": _prompt(req, images)}}
-      _, stdout = agent_cli.run(cmd, json.dumps(message) + "\n", str(workdir),
-                                env=auth_antigravity.subprocess_env(), timeout=TIMEOUT_SECONDS, name="Antigravity")
+      timed_out = None
+      try:
+        _, stdout = agent_cli.run(cmd, json.dumps(message) + "\n", str(workdir),
+                                  env=auth_antigravity.subprocess_env(), timeout=TIMEOUT_SECONDS, name="Antigravity")
+      except agent_cli.RunTimeout as e:
+        timed_out, stdout = e, e.stdout
     events = agent_cli.json_events(stdout)
     conversations = [e.get("conversation_id") for e in events if e.get("event") == "init"]
     if len(conversations) != 1:
-      raise _failure(events)
+      raise timed_out or _failure(events)
     try:
       conversation = str(uuid.UUID(conversations[0]))
     except (ValueError, TypeError, AttributeError) as e:
@@ -112,9 +116,9 @@ class AntigravityImageGen(IImageGen):
     folder = auth_antigravity.antigravity_home() / "brain" / conversation
     made = [p for p in folder.glob("*") if p.suffix.lower() in _IMAGE_SUFFIXES and p.is_file()
             and not p.is_symlink() and p.stat().st_mtime >= started - 1]
-    # An image that was made is kept even if the agent then failed at something else: it used allowance.
+    # An image that was made is kept even if the agent then failed or hung: it used allowance.
     if not made:
-      raise _failure(events)
+      raise timed_out or _failure(events)
     # Antigravity may redraw an image it finds wrong, so the last one is its answer.
     image = max(made, key=lambda p: p.stat().st_mtime_ns)
     try:
