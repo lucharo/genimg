@@ -56,6 +56,7 @@ from pathlib import Path
 KEYS={_KEYS!r}
 SAYS={{'quota':{_QUOTA!r},'capacity':{_CAPACITY!r},'refused':'I cannot help with that request',
       'capacity_quota':'Cannot make the fishing quota poster. '+{_CAPACITY!r},
+      'empty':'Encountered error in tool execution: image failed to generate: no image generated in response',
       'missing':'Image saved to /unrelated/stale.jpg'}}
 WHITE,BLACK=(base64.b64decode(x) for x in {[base64.b64encode(_jpeg(c)).decode() for c in ("white", "black")]!r})
 """ + '''
@@ -174,7 +175,7 @@ def test_a_missing_reference_stops_before_a_run(fake_agy, tmp_path):
 
 @pytest.mark.parametrize("mode,match", [
   ("quota", r"allowance is used up; it resets in 2h50m1s\."), ("capacity", "no capacity"),
-  ("refused", "refused the image request"), ("missing", "returned no image"), ("silent", "returned no image"),
+  ("refused", "refused the image request"), ("empty", "sent back no image"), ("missing", "returned no image"), ("silent", "returned no image"),
   ("stale", "returned no image"), ("corrupt", "invalid image"), ("badid", "invalid conversation ID"),
   ("timeout", "timed out after 1s; no retry"),
 ])

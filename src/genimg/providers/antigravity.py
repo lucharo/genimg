@@ -48,6 +48,8 @@ def _failure(events: list[dict]) -> RuntimeError:
     return RuntimeError("Antigravity is signed out. Run `agy` and sign in with Google.")
   if any(s in text for s in ("refused", "cannot help", "can't help", "safety", "content policy")):
     return RuntimeError("Antigravity refused the image request.")
+  if "no image generated" in text:
+    return RuntimeError("Google's image model sent back no image for this request; change it or try again later.")
   return RuntimeError("Antigravity returned no image. Check `agy usage` and update the CLI with `agy update`.")
 
 

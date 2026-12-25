@@ -35,6 +35,7 @@ lands in `genimg history`.
 
 - Antigravity picks the image model and size. On 25 December 2026 it used Nano Banana 3 and sent
   1152x864 JPEGs for `4:3`. `--aspect-ratio` only asks for a shape in the prompt.
+- An edit can come back in another shape too: an 800x600 input came back as 1024x1024.
 - For a pinned model and size, use the Gemini API (`--model gdm:nb3`).
 
 genimg rejects `--quality`, `--resolution`, `--thinking` and `--mode batch` for Antigravity.
