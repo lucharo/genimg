@@ -30,6 +30,11 @@ ALL_ASPECTS: frozenset[str] = frozenset({
   "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9",
 })
 
+# Shapes a subscription agent is asked for in the prompt; the agent may ignore them.
+PROMPT_ASPECTS: frozenset[str] = frozenset({
+  "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9",
+})
+
 _CUSTOM_SIZE_RE = re.compile(r"^(\d+)[xX](\d+)$")
 # Nano Banana 3 custom WIDTHxHEIGHT bounds (~512x512 / 0.26 MP to ~2048x2048 / 4.2 MP, ratio 1:8..8:1).
 CUSTOM_SIZE_MIN_EDGE = 64

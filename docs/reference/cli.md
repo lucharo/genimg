@@ -13,11 +13,11 @@ genimg "PROMPT" [REF_PATHS...] [OPTIONS]
 
 | Flag | Short | Values | Notes |
 | --- | --- | --- | --- |
-| `--model` | `-m` | alias or model id | Required unless a default is saved. `gdm:nb2`, `oai:gi2`, `codex:image`, `server:sd-cpp-local`, `gpt-image-2`, … |
+| `--model` | `-m` | alias or model id | Required unless a default is saved. `gdm:nb2`, `oai:gi2`, `codex:image`, `antigravity:image`, `server:sd-cpp-local`, `gpt-image-2`, … |
 | `--profile` | | profile name | A `[profiles.NAME]` table in config.toml. Default: the provider's profile, else env detection. |
 | `--name` | | text | Label recorded in history. |
 | `--input` | `-i` | path | Image to edit. |
-| `--example` | `-e` | `BEFORE:AFTER` | 1-shot visual example pair (repeatable). Works across Google, OpenAI, and Codex. |
+| `--example` | `-e` | `BEFORE:AFTER` | 1-shot visual example pair (repeatable). Works across Google, OpenAI, Codex and Antigravity. |
 | `--mask` | | path | Binary PNG mask (`white` = edit, `black` = keep). Must match `--input` dimensions (≤2K). `gdm:nb3` only. |
 | `--transparent` | | | Native RGBA transparent background PNG (`background=TRANSPARENT`). `gdm:nb3` only. |
 | `--svg` | | | Editable layered SVG output (`task=SVG_LAYERING`) plus companion PNG preview. `gdm:nb3` only. |
@@ -79,8 +79,8 @@ genimg auth \
 
 | Flag | Effect |
 | --- | --- |
-| `--check` | Runs a tiny live generation per provider. Codex checks the login only; self-hosted servers probe `/v1/models` (free). |
-| `--json` | JSON output. `models_listed` and `models_total` count the cached probes of registry models; a provider that picks its own model (`runtime_selected: true`, Codex) has `null` counts, and its `ok` is its readiness. |
+| `--check` | Runs a tiny live generation per provider. Codex and Antigravity check the login only; self-hosted servers probe `/v1/models` (free). |
+| `--json` | JSON output. `models_listed` and `models_total` count the cached probes of registry models; a provider that picks its own model (`runtime_selected: true`, Codex and Antigravity) has `null` counts, and its `ok` is its readiness. |
 | `--modes` | Lists every auth mode and the env vars it detects. |
 
 ## genimg models { data-toc-label="models" }
@@ -239,7 +239,7 @@ genimg skills path [SKILL]
 - An empty prompt exits `2`.
 - A `2` alone does not prove a request reached the provider.
 - An OpenAI or Azure image request that sends nothing back for 300 seconds is tried once more, then
-  fails with exit `2` and a message naming the limit. Codex runs have their own five-minute limit
+  fails with exit `2` and a message naming the limit. Codex and Antigravity runs have their own five-minute limit
   and no retry. Self-hosted `server` profiles use `timeout_seconds` (default 900 s) with no
   automatic retry.
 - Errors go to stderr. A generation also sends its notes, warnings and progress there, so stdout

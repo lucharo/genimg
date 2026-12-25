@@ -77,7 +77,8 @@ genimg "a minimal fox logo, NOT a grid" \
 ## Rules of thumb
 
 - Both need `--num 2` or more.
-- Parallel mode runs up to five requests at a time (two for `codex:image`), and keeps the images
+- Parallel mode runs up to five requests at a time (two for `codex:image`,
+  one for `antigravity:image`), and keeps the images
   that succeed if one fails.
 - `--mode batch` is Gemini only. On OpenAI genimg rejects it, because batched takes come back as
   near-duplicates.

@@ -45,6 +45,7 @@ Keys and service-account paths stay in your environment, never in this file.
 | `google` | `vertex` | Vertex AI | `GOOGLE_APPLICATION_CREDENTIALS` | `project`, `region` |
 | `google` | `vertex_adc` | Vertex AI | `gcloud auth application-default login` | `project`, `region` |
 | `codex` | `subscription` | ChatGPT plan | `codex login` | |
+| `antigravity` | `subscription` | Google AI plan | Google sign-in in `agy` | |
 | `server` | `server` | Self-hosted OpenAI-compatible server | optional env var named by `key_env` | `url`, `key_env`, `timeout_seconds` |
 
 Without `endpoint`, genimg reads `AZURE_OPENAI_ENDPOINT`. Without `project`, it reads

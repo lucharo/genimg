@@ -5,6 +5,11 @@
 Yes. Sign in with `codex login`, then pass `--model codex:image`. Codex picks the image model and size,
 so use an API model when you need those controls. See [Codex subscription](guide/codex-subscription.md).
 
+## Can I use my Google AI plan instead of an API key?
+
+Yes, through the Antigravity CLI. Sign in with `agy`, then pass `--model antigravity:image`. The
+plan's image allowance is small. See [Antigravity plan](guide/antigravity-plan.md).
+
 ## Why does genimg ask me to choose a model?
 
 Save a default once with `genimg models set-default gdm:nb2`, or pass `--model` each time.
@@ -61,7 +66,8 @@ your running Studio with your own devices for a session; there is no hosted, mul
 
 ## Does `--num` generate the images one after another?
 
-No. `--num 4` sends four requests in parallel, up to five at a time (two for `codex:image`), so four
+No. `--num 4` sends four requests in parallel, up to five at a time (two for `codex:image`,
+one for `antigravity:image`), so four
 images usually take about as long as one, and the ones that succeed are kept if one fails. On Gemini,
 `--mode batch` asks for the whole set in one request instead. See
 [Diverse images](guide/diversity.md).

@@ -5,29 +5,29 @@
 - **Gemini can reply with text.** genimg saves it beside each image, and `--thoughts` adds its
   thought summaries.
 - **Only GPT Image 2.5 has `xhigh` and `max` quality.**
-- **Codex picks the model and size for you.** `--aspect-ratio` is only a request.
+- **Codex and Antigravity pick the model and size for you.** `--aspect-ratio` is only a request.
 
 `--num`, `--diverse`, `--deltas`, `--output` and `--grid` work with every model. genimg rejects a
 flag the model can't use, even on `--dry-run`.
 
-| Flag | Gemini (`gdm:`) | OpenAI (`oai:`) | Codex (`codex:image`) | Self-hosted (`server:`) |
-| --- | --- | --- | --- | --- |
-| `--mode batch` | ✅ | ❌ | ❌ | ❌ |
-| `--thinking` | ✅ `gdm:nb3`, `gdm:nb2.1`, `gdm:nb2`, `gdm:nb2-lite`; `medium` on `nb3` and `nb2.1` only | ❌ | ❌ | ❌ |
-| `--thoughts` | ✅ | ❌ | ❌ | ❌ |
-| `--quality` | ❌ | ✅ `xhigh`, `max` on 2.5 only | ❌ | ❌ |
-| `--resolution` | ✅ [by model](models.md#gemini); custom `WIDTHxHEIGHT` on `gdm:nb3` | ✅ [size table](models.md#openai), `1K` only on GPT Image 1.x | ❌ | ✅ `512 1K 2K 4K` or custom `WxH` (multiples of 16) |
-| `--aspect-ratio` | ✅ 10 ratios, 14 on `gdm:nb3`, `gdm:nb2.1`, `gdm:nb2`, `gdm:nb2-lite` | ✅ 5 ratios, `1:1` only on GPT Image 1.x | ✅ as a prompt request | ✅ mapped to multiples of 16 |
-| `--input`, reference images | ✅ | ✅ up to 16 files | ✅ | ✅ |
-| `--example BEFORE:AFTER` | ✅ interleaved labelled separate parts | ✅ ordered multi-image edit | ✅ | ✅ ordered multi-image edit |
-| `--mask MASK.png` | ✅ `gdm:nb3` only (`BASE_IMAGE` + binary PNG `MASK`, ≤2K) | ❌ | ❌ | ❌ |
-| `--transparent` | ✅ `gdm:nb3` only (4-channel RGBA PNG) | ❌ | ❌ | ❌ |
-| `--svg` | ✅ `gdm:nb3` only (editable layered `.svg` + `_preview.png`, ≤2K) | ❌ | ❌ | ❌ |
-| `genimg upscale` | ✅ `gdm:nb3` only (`2K`/`4K`/`8K`, 0 thinking tokens, auto 2K→8K) | ❌ | ❌ | ❌ |
-| `--region` | ✅ | ❌ | ❌ | ❌ |
-| `--project` | ✅ | ❌ | ❌ | ❌ |
-| `--auth` | ❌ | ✅ `azure` or `direct` | ❌ | ❌ |
-| Text reply | ✅ printed and saved per image | ❌ | ❌ dropped | ❌ |
+| Flag | Gemini (`gdm:`) | OpenAI (`oai:`) | Codex (`codex:image`) | Antigravity (`antigravity:image`) | Self-hosted (`server:`) |
+| --- | --- | --- | --- | --- | --- |
+| `--mode batch` | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `--thinking` | ✅ `gdm:nb3`, `gdm:nb2.1`, `gdm:nb2`, `gdm:nb2-lite`; `medium` on `nb3` and `nb2.1` only | ❌ | ❌ | ❌ | ❌ |
+| `--thoughts` | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `--quality` | ❌ | ✅ `xhigh`, `max` on 2.5 only | ❌ | ❌ | ❌ |
+| `--resolution` | ✅ [by model](models.md#gemini); custom `WIDTHxHEIGHT` on `gdm:nb3` | ✅ [size table](models.md#openai), `1K` only on GPT Image 1.x | ❌ | ❌ | ✅ `512 1K 2K 4K` or custom `WxH` (multiples of 16) |
+| `--aspect-ratio` | ✅ 10 ratios, 14 on `gdm:nb3`, `gdm:nb2.1`, `gdm:nb2`, `gdm:nb2-lite` | ✅ 5 ratios, `1:1` only on GPT Image 1.x | ✅ as a prompt request | ✅ as a prompt request | ✅ mapped to multiples of 16 |
+| `--input`, reference images | ✅ | ✅ up to 16 files | ✅ | ✅ | ✅ |
+| `--example BEFORE:AFTER` | ✅ interleaved labelled separate parts | ✅ ordered multi-image edit | ✅ | ✅ | ✅ ordered multi-image edit |
+| `--mask MASK.png` | ✅ `gdm:nb3` only (`BASE_IMAGE` + binary PNG `MASK`, ≤2K) | ❌ | ❌ | ❌ | ❌ |
+| `--transparent` | ✅ `gdm:nb3` only (4-channel RGBA PNG) | ❌ | ❌ | ❌ | ❌ |
+| `--svg` | ✅ `gdm:nb3` only (editable layered `.svg` + `_preview.png`, ≤2K) | ❌ | ❌ | ❌ | ❌ |
+| `genimg upscale` | ✅ `gdm:nb3` only (`2K`/`4K`/`8K`, 0 thinking tokens, auto 2K→8K) | ❌ | ❌ | ❌ | ❌ |
+| `--region` | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `--project` | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `--auth` | ❌ | ✅ `azure` or `direct` | ❌ | ❌ | ❌ |
+| Text reply | ✅ printed and saved per image | ❌ | ❌ dropped | ❌ dropped | ❌ |
 
 ## Gemini
 
@@ -104,3 +104,9 @@ genimg codex/subscription codex:image → codex:image
   output   ~/.genimg/generations/20260925_115944_aa2c84.png
 dry-run: no API call made.
 ```
+
+## Antigravity
+
+- **`--aspect-ratio` is only a request.** genimg adds it to the prompt, so check the result.
+- **Runs use your Google AI plan's small image allowance.** See
+  [Antigravity plan](../guide/antigravity-plan.md).

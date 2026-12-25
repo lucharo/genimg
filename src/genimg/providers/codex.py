@@ -7,9 +7,6 @@ never interpret the agent's prose as an output path or scan other runs.
 from __future__ import annotations
 
 import json
-import os
-import signal
-import subprocess
 import tempfile
 import time
 import uuid
@@ -21,7 +18,8 @@ from PIL import Image
 from ..auth import codex as auth_codex
 from ..auth.base import AuthProfile
 from ..interfaces import GenerateRequest, IImageGen, ProbeResult, write_image
-from .base import Capabilities, Provider
+from . import agent_cli
+from .base import PROMPT_ASPECTS, Capabilities, Provider
 
 TIMEOUT_SECONDS = 300
 
@@ -34,67 +32,6 @@ def _failure_hint(events: list[dict]) -> str:
   if any(s in text for s in ("refused", "cannot help", "can't help", "content policy")):
     return "Codex refused the image request."
   return "Check native image-tool availability, `codex login status` and CLI version."
-
-
-def _run(cmd: list[str], prompt: str, workdir: str) -> tuple[int, str]:
-  """Bound the whole run and reap only our own process group on cancellation."""
-  # Windows communicate() uses a reader thread: an inherited stdout pipe can
-  # outlive the parent and even block close(). A file avoids that dependency.
-  capture = tempfile.TemporaryFile(mode="w+t", encoding="utf-8") if os.name == "nt" else None
-  input_file = tempfile.TemporaryFile(mode="w+t", encoding="utf-8") if capture is not None else None
-  if input_file is not None:
-    input_file.write(prompt)
-    input_file.seek(0)
-  try:
-    proc = subprocess.Popen(
-      cmd, cwd=workdir, env=auth_codex.subprocess_env(), stdin=input_file if input_file is not None else subprocess.PIPE,
-      stdout=capture if capture is not None else subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-      start_new_session=os.name == "posix",
-    )
-  except OSError as e:
-    if capture is not None:
-      capture.close()
-      input_file.close()
-    raise RuntimeError("Could not start Codex. Check `codex --version`.") from e
-  completed = False
-  try:
-    stdout, _ = proc.communicate(None if input_file is not None else prompt, timeout=TIMEOUT_SECONDS)
-    if capture is not None:
-      capture.seek(0)
-      stdout = capture.read()
-    completed = True
-    return proc.returncode, stdout
-  except subprocess.TimeoutExpired as e:
-    raise RuntimeError(f"Codex image generation timed out after {TIMEOUT_SECONDS}s; no retry was submitted.") from e
-  finally:
-    if not completed:
-      # The group leader may already have exited while a descendant holds stdout.
-      if os.name == "posix":
-        try:
-          os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-          pass
-      else:
-        try:
-          subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-          pass
-        try:
-          proc.kill()
-        except ProcessLookupError:
-          pass
-      try:
-        proc.wait(timeout=5)
-      except subprocess.TimeoutExpired:
-        pass
-      if input_file is None and proc.stdin is not None:
-        proc.stdin.close()
-      if capture is None and proc.stdout is not None:
-        proc.stdout.close()
-    if capture is not None:
-      capture.close()
-      input_file.close()
 
 
 class CodexImageGen(IImageGen):
@@ -112,10 +49,7 @@ class CodexImageGen(IImageGen):
                        detail="ChatGPT login ready; native image generation not probed" if info["ok"] else str(info["hint"]))
 
   def generate(self, req: GenerateRequest):
-    unsupported = [name for name in ("quality", "resolution", "thinking_level", "region", "project", "mask", "task")
-                   if getattr(req, name) is not None]
-    if unsupported or req.mode == "batch" or req.transparent:
-      raise RuntimeError("codex:image does not support quality, resolution, thinking, region, project, mask, transparent, task or batch controls; Codex selects the image model.")
+    agent_cli.refuse_api_controls(req, "Codex")
     info = self._info()
     if not info["ok"]:
       raise RuntimeError(str(info["hint"]))
@@ -153,15 +87,9 @@ class CodexImageGen(IImageGen):
     cmd.append("-")
     started = time.time()
     with tempfile.TemporaryDirectory(prefix="genimg-codex-") as workdir:
-      returncode, stdout = _run(cmd, prompt, workdir)
-    events = []
-    for line in stdout.splitlines():
-      try:
-        event = json.loads(line)
-      except ValueError:
-        continue
-      if isinstance(event, dict):
-        events.append(event)
+      returncode, stdout = agent_cli.run(
+        cmd, prompt, workdir, env=auth_codex.subprocess_env(), timeout=TIMEOUT_SECONDS, name="Codex")
+    events = agent_cli.json_events(stdout)
     if returncode or any(e.get("type") in {"turn.failed", "error"} for e in events):
       raise RuntimeError("Codex generation failed. " + _failure_hint(events) + " No API fallback was used.")
     threads = [e.get("thread_id") for e in events if e.get("type") == "thread.started"]
@@ -189,9 +117,6 @@ class CodexImageGen(IImageGen):
     return write_image(source.read_bytes(), self.safe_output_path(req, i))
 
 
-_PROMPT_ASPECTS = frozenset({"1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"})
-
-
 class CodexProvider(Provider):
   name = "codex"
   label = "Codex subscription"
@@ -204,7 +129,7 @@ class CodexProvider(Provider):
 
   def capabilities(self, model_id: str) -> Capabilities:
     # Codex picks the image model and size; the aspect ratio is only a prompt request.
-    return Capabilities(resolutions=frozenset(), aspect_ratios=_PROMPT_ASPECTS, batch=False)
+    return Capabilities(resolutions=frozenset(), aspect_ratios=PROMPT_ASPECTS, batch=False)
 
   def infer_model(self, model_id: str):
     return None

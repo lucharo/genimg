@@ -24,7 +24,8 @@ remain outside the providers: OpenAI pricing in `cost.py`, the OpenAI `--mode ba
 
 Each provider and auth mode pair is an `AuthProfile`. Users pin one as a `[profiles.NAME]` table in
 `config.toml`, which never holds secrets. Without one, genimg uses the first mode whose detection
-succeeds: an API key in the environment, a gcloud ADC token, or a Codex login.
+succeeds: an API key in the environment, a gcloud ADC token, or a
+Codex or Antigravity sign-in.
 
 The full records are in `internal/adr/` in the repository.
 

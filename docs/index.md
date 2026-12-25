@@ -9,7 +9,8 @@ by [kenn-io](https://github.com/kenn-io) and the tools they put out, especially
 [roborev](https://github.com/kenn-io/roborev) and [agentsview](https://github.com/kenn-io/agentsview).
 
 Generate images with OpenAI and Google DeepMind [models](reference/models.md) in a unified
-interface, via API or via [Codex with a ChatGPT subscription](guide/codex-subscription.md). It
+interface, via API, via [Codex with a ChatGPT subscription](guide/codex-subscription.md)
+or via the [Antigravity CLI with a Google AI plan](guide/antigravity-plan.md). It
 bundles an [image review tool](visual-tools/grid.md) and a
 [drawing studio app](visual-tools/draw-studio.md) for image generation, as well as several
 [skills](skills/index.md) for productive image generation workflows.

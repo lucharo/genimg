@@ -217,8 +217,8 @@ def pick_size(provider: str, w: int, h: int, resolution: str | None,
   - Free-size providers (Gemini) pass the selected image_size when the model exposes one.
   - Table-size providers (OpenAI) snap unsupported aspect/resolution pairs to 2K, or to the
     first valid size when the model has no 2K (GPT Image 1.x).
-  - Runtime-selected providers (Codex) pass only a chosen aspect, as a prompt request; Auto
-    (aspect None) sends no aspect, as the CLI does without -a.
+  - Runtime-selected providers (Codex, Antigravity) pass only a chosen aspect, as a prompt
+    request; Auto (aspect None) sends no aspect, as the CLI does without -a.
   """
   prov = providers.get(provider)
   caps = prov.capabilities(model_id or "")

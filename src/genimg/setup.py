@@ -192,7 +192,7 @@ def _setup_provider(provider: providers.Provider, cfg: dict[str, Any]) -> bool:
   name, candidates, detected, existing = _detect_modes(provider, cfg)
 
   if len(candidates) == 1 and not candidates[0].env_vars and not candidates[0].secret and not candidates[0].settings_spec:
-    # Login-style providers (Codex): nothing to fetch, just opt in.
+    # Login-style providers (Codex, Antigravity): nothing to fetch, just opt in.
     p = candidates[0]
     if not detected[p.mode]:
       _forget_provider(provider.name, name, cfg)
@@ -445,6 +445,8 @@ def _print_saved(cfg: dict[str, Any]) -> None:
     test_model = " -m oai:gi2"
   elif "codex" in configured:
     test_model = " -m codex:image"
+  elif "antigravity" in configured:
+    test_model = " -m antigravity:image"
   elif "server" in configured:
     first_profile = next(iter(config.profiles_for("server", cfg)), None)
     listed = [alias for alias, _, probe, prof_name in discovery.discover_dynamic_models(cfg=cfg)

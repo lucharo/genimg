@@ -152,6 +152,7 @@ class AuthJsonTests(unittest.TestCase):
     infos = {"google": AuthInfo("direct", "env", "-", "GEMINI_API_KEY", True),
              "openai": _READY_OPENAI,
              "codex": AuthInfo("login", "codex", "-", "ChatGPT", True),
+             "antigravity": AuthInfo("subscription", "agy", "-", "Google", True),
              "server": AuthInfo("unset", "-", "-", "-", False, hint="Configure a server profile.")}
     with patch.object(cli.discovery, "load_fresh_cache", return_value=cache), \
          patch.object(cli.auth_resolve, "all_info", return_value=infos):
@@ -161,7 +162,8 @@ class AuthJsonTests(unittest.TestCase):
     counts = {name: (row["runtime_selected"], row["models_listed"], row["models_total"])
               for name, row in json.loads(result.stdout).items()}
     self.assertEqual(counts, {"google": (False, 1, 2), "openai": (False, 1, 1),
-                              "codex": (True, None, None), "server": (False, None, None)})
+                              "codex": (True, None, None),
+                              "antigravity": (True, None, None), "server": (False, None, None)})
 
 
 class HistoryJsonTests(unittest.TestCase):
@@ -245,7 +247,7 @@ class ErrorsGoToStderrTests(unittest.TestCase):
       config_dir.mkdir(parents=True)
       (config_dir / "config.toml").write_text('default_model = "gdm:nb2\n')
       env = {k: v for k, v in os.environ.items() if k not in ("GENIMG_HOME", "GENIMG_CONFIG_HOME")}
-      env["HOME"] = home
+      env["HOME"] = env["PATH"] = home  # no Codex or Antigravity CLI to ask
       for args in (["auth", "--json"], ["models", "--json"]):
         with self.subTest(args=args):
           result = subprocess.run([sys.executable, "-m", "genimg", *args], env=env, capture_output=True,

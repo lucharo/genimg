@@ -52,6 +52,7 @@ def test_unattended_setup_saves_each_detected_provider_that_validates(unattended
   assert "Google · Gemini: saved (direct)" in lines
   assert "OpenAI: skipped: no credentials detected (`genimg auth --modes` lists the env vars)" in lines
   assert "Codex subscription: skipped: no credentials detected (Run `codex login` with ChatGPT.)" in lines
+  assert "Antigravity: skipped: no credentials detected (Run `agy` and sign in with Google.)" in lines
   assert "[profiles.google] google / direct" in lines
   assert "default model: gdm:nb2" in lines
 

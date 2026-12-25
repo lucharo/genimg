@@ -6,7 +6,8 @@
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 
 - One command for OpenAI and Google DeepMind [image models](https://genimg.luischav.es/reference/models/), on an API
-  key or your [ChatGPT subscription through Codex](https://genimg.luischav.es/guide/codex-subscription/).
+  key, your [ChatGPT subscription through Codex](https://genimg.luischav.es/guide/codex-subscription/) or your
+  [Google AI plan through Antigravity](https://genimg.luischav.es/guide/antigravity-plan/).
 - Variations that actually differ, side by side in an [HTML grid](https://genimg.luischav.es/visual-tools/grid/), and a
   [drawing studio](https://genimg.luischav.es/visual-tools/draw-studio/) to sketch what you mean.
 - [Skills](https://genimg.luischav.es/skills/) so your coding agent can do all of it.
@@ -38,7 +39,7 @@ Pick some with `--skill`, e.g. `npx skills add lucharo/genimg --skill genimg gen
 
 - [Getting started](https://genimg.luischav.es/getting-started/): install, providers, first image
 - [For agents](https://genimg.luischav.es/agents/): the skills and what an agent can read
-- [Guide](https://genimg.luischav.es/guide/diversity/): diverse images, input images, Codex
+- [Guide](https://genimg.luischav.es/guide/diversity/): diverse images, input images, Codex, Antigravity
 - [Reference](https://genimg.luischav.es/reference/cli/): CLI, models, config.toml
 
 ## Contributing

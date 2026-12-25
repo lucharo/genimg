@@ -14,8 +14,9 @@ class ModelSpec:
 
 
 _REGISTRY: dict[str, ModelSpec | str] = {
-  # A subscription backend, not a pinned image model. Opt in explicitly.
+  # Subscription backends, not pinned image models. Opt in explicitly.
   "codex:image": ModelSpec("codex", "codex:image", quality_rank=0),
+  "antigravity:image": ModelSpec("antigravity", "antigravity:image", quality_rank=0),
   # Google DeepMind / Gemini Image. Canonical alias is gdm:<short>; descriptive
   # nano-banana* names are kept for discoverability. Bare model ids also resolve.
   # Nano Banana 3 and 2.1: Vertex serves them on the global endpoint only.

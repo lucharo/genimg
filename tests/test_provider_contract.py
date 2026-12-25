@@ -109,5 +109,5 @@ def test_make_returns_a_generator_and_probe_default_is_registered(provider):
 
 
 def test_registry_lookup_errors_name_the_known_providers():
-  with pytest.raises(ValueError, match="registered: codex, google, openai, server"):
+  with pytest.raises(ValueError, match="registered: antigravity, codex, google, openai, server"):
     providers.get("bedrock")
