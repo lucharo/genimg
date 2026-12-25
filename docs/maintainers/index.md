@@ -18,7 +18,7 @@ Docs examples use long flag names (`--model`, not `-m`); only the
 | Path | Holds |
 | --- | --- |
 | `src/genimg/cli.py` | The Typer app |
-| `src/genimg/providers/` | One plugin per backend: OpenAI, Google, Codex |
+| `src/genimg/providers/` | One plugin per backend: OpenAI, Google, Codex, Antigravity, self-hosted servers |
 | `src/genimg/auth/` | One profile class per provider and auth mode |
 | `src/genimg/registry.py` | Model aliases |
 | `src/genimg/draw.py`, `grid.py` | Draw Studio and the grid |

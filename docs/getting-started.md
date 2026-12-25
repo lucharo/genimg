@@ -21,6 +21,7 @@ You need at least one of these.
 | Google AI Studio (a Gemini API key) | `direct` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` |
 | Google via GCP Vertex AI | `vertex` | `GOOGLE_APPLICATION_CREDENTIALS` |
 | Codex with a ChatGPT subscription | `subscription` | the [Codex CLI](guide/codex-subscription.md) and `codex login` |
+| Antigravity with a Google AI plan | `subscription` | the [Antigravity CLI](guide/antigravity-plan.md) and its Google sign-in |
 
 For Google AI Studio, [create a key](https://aistudio.google.com/apikey), then click **Set up
 billing** for its project: Google's free tier does not include image output through the API.
@@ -73,6 +74,7 @@ genimg has no built-in default model. Pass `-m`, or save a default.
 | `oai:gi2.5` | OpenAI | GPT Image 2.5: cheaper than `oai:gi2`, adds `xhigh` and `max` quality |
 | `oai:gi2.5-flare` | OpenAI | GPT Image 2.5 Flare, same quality levels |
 | `codex:image` | Codex | Your ChatGPT subscription, no API key; Codex picks the model |
+| `antigravity:image` | Antigravity | Your Google AI plan, no API key; a small image allowance |
 
 Older models and every alias are in the [models reference](reference/models.md).
 

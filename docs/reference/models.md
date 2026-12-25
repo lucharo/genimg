@@ -79,6 +79,14 @@ Estimates exclude text input, under a cent per prompt, and apply to Azure too.
 genimg records an API-equivalent price range for Codex runs, for comparison only. See
 [Codex subscription](../guide/codex-subscription.md).
 
+## Antigravity
+
+| Alias | What runs | Controls | Cost |
+| --- | --- | --- | --- |
+| `antigravity:image` | The Antigravity CLI's image generation; Antigravity picks the model and size | `--aspect-ratio` only, as a request in the prompt | Your Google AI plan's Antigravity image allowance |
+
+See [Antigravity plan](../guide/antigravity-plan.md) for its limits and Google's terms.
+
 ## Self-hosted server
 
 Any OpenAI-compatible image server (such as `stable-diffusion.cpp`'s `sd-server`) configured as a

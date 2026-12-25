@@ -1,6 +1,6 @@
 ---
 name: genimg
-description: Generate and edit raster images with the genimg CLI (OpenAI GPT Image, Google Gemini Image, Codex subscription). Use before running any genimg command, and whenever the user wants an image made, edited or varied, such as a logo, icon, favicon, illustration, poster, photo, mockup, raster diagram, or a set of options to pick from. Skip it for charts and diagrams drawn as code (SVG, HTML, plotting libraries).
+description: Generate and edit raster images with the genimg CLI (OpenAI GPT Image, Google Gemini Image, Codex or Antigravity subscription). Use before running any genimg command, and whenever the user wants an image made, edited or varied, such as a logo, icon, favicon, illustration, poster, photo, mockup, raster diagram, or a set of options to pick from. Skip it for charts and diagrams drawn as code (SVG, HTML, plotting libraries).
 ---
 
 # genimg
@@ -12,7 +12,7 @@ description: Generate and edit raster images with the genimg CLI (OpenAI GPT Ima
 1. Load the `genimg-preferences` skill if it exists. Its taste overrides this skill's defaults; the current request overrides both. When the user states a lasting preference for all their images, record it as [references/preferences.md](references/preferences.md) describes.
 2. Pass `-m` on every call. genimg has no built-in model; `genimg models get-default` shows one the user saved.
 3. If `genimg` is not installed, run `uv tool install genimg`. If `uv` is missing too, install it first as https://docs.astral.sh/uv/ describes.
-4. If no provider is authenticated, follow *First-time setup* below. `genimg auth --modes` names the env vars each auth mode reads. The user puts the key in the environment; never take it in chat or pass it as an argument. Then run `genimg setup` yourself: without a terminal it never prompts, saves each provider whose key validates, and exits 1 if none does. `genimg auth --check` runs a tiny live generation on the Google and OpenAI providers' fixed canary models (Codex: login only), which proves the provider, not the model you pick; adding `--json` skips that probe.
+4. If no provider is authenticated, follow *First-time setup* below. `genimg auth --modes` names the env vars each auth mode reads. The user puts the key in the environment; never take it in chat or pass it as an argument. Then run `genimg setup` yourself: without a terminal it never prompts, saves each provider whose key validates, and exits 1 if none does. `genimg auth --check` runs a tiny live generation on the Google and OpenAI providers' fixed canary models (Codex, Antigravity: login only), which proves the provider, not the model you pick; adding `--json` skips that probe.
 5. Preflight any call with `-n > 1`, `-q high` or `-r 4K` with `--dry-run`: it prints model, resolved size, cost and planned paths without calling the API, and exits 1 with an `auth ✗` line when the run would fail on auth.
 
 ## First-time setup
@@ -24,6 +24,7 @@ Ask which account the user has, and set up that one route:
 | A Google account (Google AI Studio) | Create a key at https://aistudio.google.com/apikey (`GEMINI_API_KEY`) and click **Set up billing** for its project on that page. The API's free tier has no image output |
 | An OpenAI API account | Create a key at https://platform.openai.com/api-keys (`OPENAI_API_KEY`) |
 | A ChatGPT subscription | Install the Codex CLI and run `codex login`; no key |
+| A Google AI plan | Install the Antigravity CLI, run `agy` and sign in with Google; no key, but a small image allowance |
 | Google Cloud or Azure | See `genimg auth --modes` |
 
 1. For a key, ask the user to run `genimg setup` in their own terminal. It opens the key page, takes the key as a hidden paste, checks it and offers to save it to their shell profile.
@@ -38,6 +39,7 @@ Ask which account the user has, and set up that one route:
 | Photographic or painterly quality | `gdm:nbp` (Gemini 3 Pro Image) |
 | Structured diagrams: arrows, labelled cells, fixed layout | `gdm:nb2` to explore, `gdm:nbp` for finals (see *Diagrams*) |
 | No API key, the user's ChatGPT subscription | `codex:image` |
+| No API key, the user's Google AI plan | `antigravity:image` |
 | Self-hosted OpenAI-compatible image server (e.g. `sd-server`) | `server:<name>` (e.g. `server:sd-cpp-local`, configured as a `provider = "server"` profile) |
 
 `genimg models` lists every model; `--aliases` adds the alias mappings. `genimg models --json` gives each model's aliases, resolutions, aspect ratios, pixel sizes, qualities, thinking levels, max inputs and unit prices.
@@ -45,25 +47,26 @@ Ask which account the user has, and set up that one route:
 - **GPT Image 2.5:** `oai:gi2.5` (`gpt-image-2.5-sunburst`) and `oai:gi2.5-flare` generate and edit, and add `-q xhigh` and `-q max`. Availability depends on the endpoint, so the first real generation is what proves the model serves. On 2.5's cheaper price grid, `high` costs what gi2 `medium` does. The model comparisons in this skill were measured on gpt-image-2, not 2.5.
 - **Nano Banana 3:** `gdm:nb3` (`gemini-nano-banana-3`, GA 8 December 2026) renders up to 8K (`-r 8K`, about $0.34) plus custom `WIDTHxHEIGHT` (`-r 1440x900`), transparent RGBA cutouts (`--transparent`), multi-layer scene splits (all returned image parts save as `_layer0.png`, `_layer1.png`, …), binary mask edits (`--mask MASK.png` with `-i`), editable layered SVGs (`--svg`), and 0-thinking direct upscaling (`genimg upscale INPUT -r 4K`). It costs $0.034 at 1K (a quarter of `gdm:nbp`) and serves on Vertex AI's global endpoint only. `gdm:nb2.1` is the same price, up to 4K.
 - **Codex:** `codex:image` starts an ephemeral Codex agent on the user's ChatGPT login (`codex login`) and records the result in history. Generation, `-i`, references, `-n` and `-d` work. Codex picks the image model and size, so `-a` is a request and no flag selects a version: never promise GPT Image 2.5 or infer a version from a filename. A host `image_gen` tool call bypasses genimg and its history.
+- **Antigravity:** `antigravity:image` runs the user's own signed-in Antigravity CLI (`agy`), one image at a time. Same controls as Codex. Its image allowance runs out after one or two images on a Google AI Pro plan and `agy usage` does not show it, so use an API model for sets. When genimg says the allowance is used up, tell the user when it resets; don't loop. Google's terms allow running the unmodified CLI as a tool and forbid using its token elsewhere: never read the token or call Google with it.
 
 ## Flags (generation)
 
 | Flag | Short | Values | Constraints |
 | --- | --- | --- | --- |
-| `--model` | `-m` | alias or canonical id (`gdm:nb2`, `oai:gi2`, `codex:image`, `gpt-image-2`) | required unless a default is saved |
+| `--model` | `-m` | alias or canonical id (`gdm:nb2`, `oai:gi2`, `codex:image`, `antigravity:image`, `gpt-image-2`) | required unless a default is saved |
 | `--output` | `-o` | image path | suffix sets the format (`.png`, `.jpg`, `.webp`); `n>1` writes `stem_1.png … stem_n.png`; default `~/.genimg/generations/<id>.png`, or `.jpg` when the model sends a JPEG |
 | `--num` | `-n` | 1–10 | runs in parallel; pair with `-d`/`--deltas` for real variety |
 | `--diverse` | `-d` | flag | needs `-n >= 2`; curated deltas for #2..#n (#1 = base prompt) |
 | `--deltas` | | `"a, b, c"` or `@file` | your own deltas for #2..#n, implies `-d`; parallel mode only |
 | `--mode` | | `parallel` (default) \| `batch` | `batch` = ONE n-image request, Gemini only; rejected on OpenAI |
 | `--input` | `-i` | image path | image-to-image edit; stays close to the input |
-| `--example` | `-e` | `BEFORE:AFTER` (repeatable) | one-shot visual example pair passed as separate labelled images (works on Google, OpenAI and Codex) |
+| `--example` | `-e` | `BEFORE:AFTER` (repeatable) | one-shot visual example pair passed as separate labelled images (works on Google, OpenAI, Codex and Antigravity) |
 | `--mask` | | binary PNG path | `gdm:nb3` only; white = edit, black = keep; must match `-i` pixel dimensions (≤2K) |
 | `--transparent` | | flag | `gdm:nb3` only; true 4-channel RGBA PNG (`background=TRANSPARENT`) |
 | `--svg` | | flag | `gdm:nb3` only; writes editable layered `.svg` with live `<text>` + `_preview.png` (≤2K) |
 | `REF_PATHS` | | paths after the prompt | references for style/layout, order preserved, never edited |
 | `--aspect-ratio` | `-a` | `1:1 4:3 3:4 16:9 9:16 3:2 2:3 4:5 5:4 21:9`; `gdm:nb3`/`nb2.1`/`nb2`/`nb2-lite` add `1:4 1:8 4:1 8:1` | OpenAI: `16:9`/`9:16` need `-r 2K` or `4K`; `4:3`/`3:4` need `1K` or `2K`; `gi1`/`gi1-mini`/`gi1.5`: `1:1` only |
-| `--resolution` | `-r` | `512 1K 2K 4K 8K`, or `WIDTHxHEIGHT` | `gdm:nb3`: `1K 2K 4K 8K` + custom `WIDTHxHEIGHT` (no `-a`); `gdm:nb2.1`: `1K 2K 4K`; `gdm:nb2`: `512 1K 2K 4K`; `gdm:nbp`: `1K 2K 4K`; `gdm:nb2-lite`: `1K`; OpenAI: `1K 2K 4K` per the aspect rule (`gi1`/`gi1-mini`/`gi1.5`: `1K` only); `codex:image`: none |
+| `--resolution` | `-r` | `512 1K 2K 4K 8K`, or `WIDTHxHEIGHT` | `gdm:nb3`: `1K 2K 4K 8K` + custom `WIDTHxHEIGHT` (no `-a`); `gdm:nb2.1`: `1K 2K 4K`; `gdm:nb2`: `512 1K 2K 4K`; `gdm:nbp`: `1K 2K 4K`; `gdm:nb2-lite`: `1K`; OpenAI: `1K 2K 4K` per the aspect rule (`gi1`/`gi1-mini`/`gi1.5`: `1K` only); `codex:image`, `antigravity:image`: none |
 | `--quality` | `-q` | `low medium high auto`; `oai:gi2.5`/`gi2.5-flare` add `xhigh max` | OpenAI only; default `medium`; `high` is 30–90 s/image |
 | `--thinking` | | `minimal` \| `medium` \| `high` | `gdm:nb3`, `gdm:nb2.1` (default `medium`), `gdm:nb2`, `gdm:nb2-lite`; `medium` on `nb3`/`nb2.1` only |
 | `--thoughts` | | flag | Gemini only; asks for thought summaries, saved per image in the sidecar, `history --json` and the grid apart from the model's answer text (which is always saved) |
@@ -77,7 +80,7 @@ Ask which account the user has, and set up that one route:
 | `--dry-run` | | flag | prints model, resolved size, cost and planned paths; no API call |
 | `--json` | | flag | stdout is only JSON: the plan with `--dry-run`, else the written paths, metadata path and cost; errors and warnings go to stderr |
 
-`codex:image` accepts none of `-q -r --thinking --thoughts --auth --region --project --mode batch`; `-a` becomes a prompt request.
+`codex:image` and `antigravity:image` accept none of `-q -r --thinking --thoughts --auth --region --project --mode batch`; `-a` becomes a prompt request.
 
 ## Getting real variations
 

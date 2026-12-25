@@ -824,7 +824,7 @@ def setup_cmd(
 
 @_app.command("auth", help="Show auth status for every provider and profile.")
 def auth_cmd(
-  check: Annotated[bool, typer.Option("--check", help="Run a tiny live generation probe per provider (Codex: login only; self-hosted server: /v1/models).")] = False,
+  check: Annotated[bool, typer.Option("--check", help="Run a tiny live generation probe per provider (Codex, Antigravity: login only; self-hosted server: /v1/models).")] = False,
   json_out: Annotated[bool, typer.Option("--json", help="Emit JSON instead of a Rich table (agent-friendly).")] = False,
   modes: Annotated[bool, typer.Option("--modes", help="List every auth mode and the env vars it auto-detects.")] = False,
 ):
@@ -868,7 +868,7 @@ def auth_cmd(
     rows = checked_rows
 
   if json_out:
-    # A runtime-selected (Codex) or dynamic (server) provider has no static model list to count.
+    # A runtime-selected (Codex, Antigravity) or dynamic (server) provider has no static model list to count.
     _echo_json({p.name: {**info.as_dict(), "runtime_selected": p.runtime_selects_model,
                          "models_listed": None if (p.runtime_selects_model or p.dynamic_models)
                          else sum(1 for s in cohort if _status_counts_as_available(s)),

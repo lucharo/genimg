@@ -694,6 +694,7 @@ class StudioModelsTests(unittest.TestCase):
 
 class AvailableModelsTests(unittest.TestCase):
   AUTH_OK = {"codex": {"ok": True, "mode": "subscription", "hint": ""},
+             "antigravity": {"ok": True, "mode": "subscription", "hint": ""},
              "google": {"ok": True, "mode": "vertex", "hint": ""},
              "openai": {"ok": True, "mode": "azure", "hint": ""}}
 

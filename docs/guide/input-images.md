@@ -57,6 +57,7 @@ $ genimg "preserve this room; apply the approved design direction" \
 | Google Gemini | input and references, any common raster format |
 | OpenAI GPT Image | up to 16 images, PNG, JPG or WEBP, 50 MB each |
 | Codex | input and references; Codex decides how to use them |
+| Antigravity | input and references; Antigravity decides how to use them |
 
 Each chained edit drifts further, so for several views of one subject, edit the same source once
 per view. The [image-to-app](../skills/image-to-app.md) skill works this way.

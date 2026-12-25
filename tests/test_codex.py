@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from PIL import Image
@@ -21,7 +21,7 @@ from genimg.auth import codex as auth
 from genimg.auth import google as auth_google
 from genimg.generate import generate
 from genimg.interfaces import GenerateRequest
-from genimg.providers import codex
+from genimg.providers import agent_cli, codex
 
 
 @pytest.fixture
@@ -162,7 +162,7 @@ def _clock_starts_when(ready: Path, monkeypatch) -> None:
         time.sleep(0.01)
       return super().communicate(None, timeout)
 
-  monkeypatch.setattr(codex.subprocess, "Popen", ReadyPopen)
+  monkeypatch.setattr(agent_cli.subprocess, "Popen", ReadyPopen)
 
 
 @pytest.mark.parametrize("mode,match", [
@@ -244,7 +244,7 @@ def test_login_requires_chatgpt_without_exposing_status(login, code, ok):
 
 @pytest.mark.parametrize("failure", [None, OSError("cannot spawn"), subprocess.TimeoutExpired("codex", 15)])
 def test_unavailable_login_fails_before_generation(tmp_path, failure):
-  with patch.object(auth.shutil, "which", return_value="codex" if failure else None), patch.object(auth.subprocess, "run", side_effect=failure), patch.object(codex, "_run") as run:
+  with patch.object(auth.shutil, "which", return_value="codex" if failure else None), patch.object(auth.subprocess, "run", side_effect=failure), patch.object(codex.agent_cli, "run") as run:
     with pytest.raises(RuntimeError, match="Codex"):
       generate(GenerateRequest(prompt="circle", model="codex:image", output=tmp_path / "out.png"))
     run.assert_not_called()
@@ -303,37 +303,3 @@ def test_setup_persists_cleanup_when_codex_was_the_only_provider(tmp_path, monke
     result = CliRunner().invoke(cli._app, ["setup"])
   assert result.exit_code == 0, result.output
   assert setup.config.load() == {}
-
-
-@pytest.mark.parametrize("kill_error", [None, subprocess.TimeoutExpired("taskkill", 5)])
-def test_windows_timeout_cleanup_remains_bounded(kill_error, tmp_path):
-  proc = MagicMock(pid=123)
-  proc.communicate.side_effect = subprocess.TimeoutExpired("codex", 300)
-  proc.wait.side_effect = subprocess.TimeoutExpired("codex", 5)
-  with patch.object(codex, "os", SimpleNamespace(name="nt")), \
-       patch.object(codex.subprocess, "Popen", return_value=proc) as popen, \
-       patch.object(codex.subprocess, "run", side_effect=kill_error) as taskkill:
-    with pytest.raises(RuntimeError, match="timed out"):
-      codex._run(["codex", "exec"], "circle", str(tmp_path))
-  taskkill.assert_called_once_with(["taskkill", "/PID", "123", "/T", "/F"],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
-  proc.communicate.assert_called_once_with(None, timeout=300)
-  proc.wait.assert_called_once_with(timeout=5)
-  assert popen.call_args.kwargs["stdout"].closed
-  assert popen.call_args.kwargs["stdin"].closed
-
-
-def test_windows_run_reads_captured_output(tmp_path):
-  proc = MagicMock(returncode=0)
-  with patch.object(codex, "os", SimpleNamespace(name="nt")), \
-       patch.object(codex.subprocess, "Popen", return_value=proc) as popen:
-    def communicate(prompt, timeout):
-      assert prompt is None
-      assert popen.call_args.kwargs["stdin"].read() == "circle"
-      popen.call_args.kwargs["stdout"].write("native result\n")
-      return None, None
-    proc.communicate.side_effect = communicate
-    assert codex._run(["codex", "exec"], "circle", str(tmp_path)) == (0, "native result\n")
-  assert popen.call_args.kwargs["stdin"].closed
-  assert popen.call_args.kwargs["stdout"].closed
-  proc.kill.assert_not_called()

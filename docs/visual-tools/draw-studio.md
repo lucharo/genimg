@@ -19,6 +19,7 @@ genimg draw --model oai:gi2.5 fox-sketch.webp
 
 - Results save to `~/.genimg/generations/`; **All** lists earlier ones.
 - **codex:image** draws on your [Codex subscription](../guide/codex-subscription.md), no API key.
+- **antigravity:image** draws on your [Antigravity plan](../guide/antigravity-plan.md), no API key.
 - `--no-open` prints the URL instead of opening a browser.
 - Use the moon/sun button in the top-right corner to toggle **Light / Dark** theme (persisted in your browser).
 
